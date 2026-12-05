@@ -11,6 +11,7 @@ Evaluation questions must not be mixed in to fill that gap.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import time
 from collections import Counter
@@ -37,12 +38,95 @@ def first_qids(repo, count):
     return qids[:count]
 
 
-def dev_config(repo, output, *, revision='main', question_ids=None, resume=False, cache_policy='none'):
-    """RunnerConfig dict for a dev dry run over all five conditions, repetition 1."""
+def sample_qids(repo, count, *, unans_count=0):
+    """First `count` answerable dev IDs plus first `unans_count` D06 unanswerable dev IDs."""
+    qids = first_qids(repo, count)
+    if unans_count > 0:
+        path = Path(repo) / 'data_processed' / 'dev_unans_questions.jsonl'
+        unans = [json.loads(line)['qid'] for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+        qids = qids + unans[:unans_count]
+    return qids
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _concat_jsonl(*paths: Path) -> bytes:
+    lines = []
+    for path in paths:
+        lines.extend(line for line in path.read_bytes().splitlines() if line.strip())
+    return b'\n'.join(lines) + b'\n'
+
+
+def prepare_combined_dev(repo, bundle_dir):
+    """Build a runtime 40-question bundle (dev 30 + D06 dev_unans 10) outside data_processed/.
+
+    Source files in data_processed/ are verified against manifest.json and dev_unans_manifest.json
+    and are never modified. Only dev files are read; eval files are never opened.
+    """
+    data = Path(repo) / 'data_processed'
+    main_manifest_bytes = (data / 'manifest.json').read_bytes()
+    unans_manifest_bytes = (data / 'dev_unans_manifest.json').read_bytes()
+    main_manifest = json.loads(main_manifest_bytes)
+    unans_manifest = json.loads(unans_manifest_bytes)
+
+    dev_q, dev_a = data / 'dev_questions.jsonl', data / 'dev_answers.jsonl'
+    unans_q, unans_a = data / 'dev_unans_questions.jsonl', data / 'dev_unans_answers.jsonl'
+    for name, path, expected in (
+        ('dev_questions.jsonl', dev_q, main_manifest['output_sha256']['dev_questions.jsonl']),
+        ('dev_answers.jsonl', dev_a, main_manifest['output_sha256']['dev_answers.jsonl']),
+        ('dev_unans_questions.jsonl', unans_q, unans_manifest['output_sha256']['dev_unans_questions.jsonl']),
+        ('dev_unans_answers.jsonl', unans_a, unans_manifest['output_sha256']['dev_unans_answers.jsonl']),
+    ):
+        if _sha256(path.read_bytes()) != expected:
+            raise ValueError(f'source hash mismatch for {name}')
+
+    out = Path(bundle_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    q_bytes = _concat_jsonl(dev_q, unans_q)
+    a_bytes = _concat_jsonl(dev_a, unans_a)
+    q_path = out / 'dev_combined_questions.jsonl'
+    a_path = out / 'dev_combined_answers.jsonl'
+    m_path = out / 'dev_combined_manifest.json'
+    q_path.write_bytes(q_bytes)
+    a_path.write_bytes(a_bytes)
+
+    combined_ids = {**main_manifest['id_map']['dev'], **unans_manifest['id_map']['dev']}
+    manifest = dict(
+        purpose='runtime combined dev 30 + D06 dev_unans 10 (dev dry-run only; never used for main study)',
+        id_map=dict(dev=combined_ids),
+        output_sha256={
+            q_path.name: _sha256(q_bytes),
+            a_path.name: _sha256(a_bytes),
+        },
+        source_manifest_sha256={
+            'manifest.json': _sha256(main_manifest_bytes),
+            'dev_unans_manifest.json': _sha256(unans_manifest_bytes),
+        },
+    )
+    m_path.write_bytes((json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + '\n').encode('utf-8'))
+    return dict(questions=q_path.as_posix(), answers=a_path.as_posix(), manifest=m_path.as_posix(),
+                count=len(combined_ids))
+
+
+def dev_config(repo, output, *, revision='main', question_ids=None, resume=False, cache_policy='none',
+               bundle_dir=None):
+    """RunnerConfig dict for a dev dry run over all five conditions, repetition 1.
+
+    When bundle_dir is given, prepares and targets the 40-question combined dev set
+    (dev 30 + D06 dev_unans 10) without touching data_processed/.
+    """
     repo = Path(repo)
+    if bundle_dir is not None:
+        bundle = prepare_combined_dev(repo, bundle_dir)
+        questions, manifest = bundle['questions'], bundle['manifest']
+    else:
+        questions = (repo / 'data_processed' / 'dev_questions.jsonl').as_posix()
+        manifest = (repo / 'data_processed' / 'manifest.json').as_posix()
     return dict(
-        questions=(repo / 'data_processed' / 'dev_questions.jsonl').as_posix(),
-        dataset_manifest=(repo / 'data_processed' / 'manifest.json').as_posix(),
+        questions=questions,
+        dataset_manifest=manifest,
         output=str(output), revision=revision, local_files_only=False,
         conditions=list(CONDITIONS), repetitions=[1], question_ids=question_ids,
         # order/seed/warmup_calls match D09; cache_policy defaults to 'none' and can be set to 'gc_cuda' for #2 VRAM pilot.
@@ -97,7 +181,7 @@ def summarize(rows):
     return out
 
 
-def render_summary(rows):
+def render_summary(rows, *, include_unans=False):
     stats = summarize(rows)
     lines = ['## 드라이런 요약', '',
              '| 조건 | 실행 | 상태(answered/insufficient/failed) | 평균 시간(초) | 미분류 시간(초, 비율) | 본실험 추정(시간) | 최대 VRAM |',
@@ -114,11 +198,16 @@ def render_summary(rows):
     lines += ['', '종료 사유(termination_reason):']
     for condition, s in stats.items():
         lines.append(f"- {condition}: " + ', '.join(f'{k} {v}' for k, v in sorted(s['terminations'].items())))
+    unans_note = (
+        '- D06 정보 부족 10문항(D031~D040)을 포함한 40문항 dev 조합이다. 거부 정답률과 오거절률을 함께 확인한다.'
+        if include_unans else
+        '- dev에는 정보 부족 문항이 없어(D06 미완) 거부 경로(insufficient_evidence)는 검증되지 않는다. '
+        '평가 문항을 섞어 보완하지 않는다.'
+    )
     lines += ['', '### 읽는 법',
               f'- 본실험 추정 = 조건별 평균 시간 × {MAIN_QUESTIONS}문항 × {MAIN_REPETITIONS}회. dev 문항 기준의 대략치이며 '
               '평가 문항의 문서 길이가 다르면 달라진다. Colab 세션 한도와 비교해 분담·재개 계획에 쓴다.',
               '- 미분류 시간 = total_latency − (llm + tool + validation). GPU 모니터 시작·종료, 오케스트레이션, 출력 파싱이 '
               '섞여 있어 모니터 오버헤드만의 값이 아니다. 모니터 단독 오버헤드는 노트북의 별도 측정 셀로 잰다.',
-              '- dev에는 정보 부족 문항이 없어(D06 미완) 거부 경로(insufficient_evidence)는 검증되지 않는다. '
-              '평가 문항을 섞어 보완하지 않는다.']
+              unans_note]
     return '\n'.join(lines) + '\n'

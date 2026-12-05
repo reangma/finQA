@@ -107,6 +107,32 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(gc_cuda['cache_policy'], 'gc_cuda')
         self.assertEqual((gc_cuda['order'], gc_cuda['seed'], gc_cuda['warmup_calls']), ('random', 42, 1))
 
+    def test_sample_qids_combines_dev_and_unans(self):
+        self.assertEqual(dev_dryrun.sample_qids(ROOT, 3, unans_count=0), ['D001', 'D002', 'D003'])
+        self.assertEqual(dev_dryrun.sample_qids(ROOT, 3, unans_count=2), ['D001', 'D002', 'D003', 'D031', 'D032'])
+
+    def test_prepare_combined_dev_bundle_and_config(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = dev_dryrun.prepare_combined_dev(ROOT, tmp)
+            self.assertEqual(bundle['count'], 40)
+            q_bytes = Path(bundle['questions']).read_bytes()
+            a_bytes = Path(bundle['answers']).read_bytes()
+            manifest = json.loads(Path(bundle['manifest']).read_text(encoding='utf-8'))
+            self.assertEqual(manifest['output_sha256']['dev_combined_questions.jsonl'],
+                             hashlib.sha256(q_bytes).hexdigest())
+            self.assertEqual(manifest['output_sha256']['dev_combined_answers.jsonl'],
+                             hashlib.sha256(a_bytes).hexdigest())
+            qids = [json.loads(line)['qid'] for line in q_bytes.decode('utf-8').splitlines()]
+            aids = [json.loads(line)['qid'] for line in a_bytes.decode('utf-8').splitlines()]
+            self.assertEqual(qids, [f'D{n:03d}' for n in range(1, 41)])
+            self.assertEqual(aids, qids)
+            self.assertEqual(set(manifest['id_map']['dev']), set(qids))
+            cfg = dev_dryrun.dev_config(ROOT, Path(tmp) / 'out', cache_policy='gc_cuda', bundle_dir=tmp)
+            self.assertEqual(cfg['questions'], bundle['questions'])
+            self.assertEqual(cfg['dataset_manifest'], bundle['manifest'])
+            self.assertIn('40문항', dev_dryrun.render_summary(self.rows(), include_unans=True))
+
     def test_notebooks_pin_team_repo_and_d10_packages(self):
         for name in ('06_Experiment_Runner.ipynb', '07_Experiment_Analysis.ipynb', '08_Dev_DryRun.ipynb'):
             path = ROOT / 'notebooks' / name
@@ -121,6 +147,11 @@ class SummaryTests(unittest.TestCase):
             self.assertNotIn('HongJC-PortFolio', code)
             for spec in dev_dryrun.PINNED_GPU_PACKAGES:
                 self.assertIn(spec, code)
+        runner_code = '\n'.join(
+            ''.join(c['source']) for c in json.loads((ROOT / 'notebooks' / '06_Experiment_Runner.ipynb').read_text(encoding='utf-8'))['cells']
+            if c['cell_type'] == 'code')
+        self.assertIn("cache_policy='gc_cuda'", runner_code)
+        self.assertIn("order='random', seed=42, warmup_calls=1", runner_code)
 
 
 @unittest.skipUnless(HAVE_DEPS, 'needs pydantic, langgraph, langchain-core')

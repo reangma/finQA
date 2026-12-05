@@ -119,6 +119,25 @@ class ToolTests(unittest.TestCase):
                 self.assertEqual(checked.execution.model_dump(), before_execution)
                 self.assertEqual(result.model_dump(), before_result)
 
+    def test_d07_unlabeled_divide_ratio_to_percent_stays_partial_without_error(self):
+        q = question()
+        q.table[1].cells = ['Payments', '453815', '3450152']
+        div_plan = plan(step('s1', 'divide', doc(453815), doc(3450152)))
+        ratio = 453815 / 3450152
+        ok = check_inputs(q, div_plan, ['table_20'], final(ratio * 100, 'percent'))
+        self.assertEqual(ok.status, 'partial')
+        self.assertNotIn('answer_mismatch', {i.code for i in ok.issues})
+        self.assertIn('final_unit_unverifiable', {i.code for i in ok.issues})
+
+        no_unit = check_inputs(q, div_plan, ['table_20'], final(ratio * 100, None))
+        self.assertEqual(no_unit.status, 'invalid')
+        self.assertIn('answer_mismatch', {i.code for i in no_unit.issues})
+
+        add_plan = plan(step('s1', 'add', doc(453815), doc(3450152)))
+        add_scaled = check_inputs(q, add_plan, ['table_20'], final((453815 + 3450152) * 100, '%'))
+        self.assertEqual(add_scaled.status, 'invalid')
+        self.assertIn('answer_mismatch', {i.code for i in add_scaled.issues})
+
     def test_all_allowed_operations(self):
         cases = [('add', [3, 2], 5), ('subtract', [3, 2], 1), ('multiply', [3, 2], 6),
             ('divide', [3, 2], 1.5), ('power', [3, 2], 9), ('greater', [3, 2], 'yes'),

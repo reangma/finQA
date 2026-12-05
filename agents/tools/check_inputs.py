@@ -236,12 +236,14 @@ def check_inputs(question: QuestionInput, plan: CalculationPlan | dict | None,
             issues.append(Issue(code='final_validation_blocked', status='blocked', message='Repair execution errors before comparing the final answer.'))
         else:
             expected = execution.result
-            last_id = execution.steps[-1].step_id
+            last_step = execution.steps[-1]
+            last_id = last_step.step_id
             unit = unit_results.get(last_id)
             percent_matches = False
             if not isinstance(expected, str):
                 try:
-                    if unit == 'dimensionless' and final.unit is not None and canonical_unit(final.unit) == '%':
+                    ratio_like = unit == 'dimensionless' or (unit is None and last_step.operator == 'divide')
+                    if ratio_like and final.unit is not None and canonical_unit(final.unit) == '%':
                         percent_matches = same_calculated_number(expected * 100, final.answer)
                     elif unit == '%' and final.unit is None:
                         percent_matches = same_calculated_number(expected / 100, final.answer)
@@ -254,7 +256,7 @@ def check_inputs(question: QuestionInput, plan: CalculationPlan | dict | None,
             if isinstance(expected, str):
                 if final.unit is not None:
                     issues.append(Issue(code='final_unit_mismatch', message='yes/no answers must not carry a numeric unit.'))
-            elif percent_matches:
+            elif percent_matches and unit is not None:
                 pass
             elif unit is None:
                 issues.append(Issue(code='final_unit_unverifiable', status='unverifiable', message='Final unit or conversion cannot be derived from explicit operand units.'))

@@ -172,14 +172,15 @@ class BTests(unittest.TestCase):
 
     def test_plan_repair_from_start_and_final_llm_preserved(self):
         script = [tool('read_evidence', evidence_id='table_20'), tool('execute_plan', plan=plan(step('a', 'abs', doc(999)))),
-                  planned(plan(step('a', 'abs', doc(100)))), final(100, unit='$', evidence_ids=['table_20'])]
+                  json.dumps({'plan': plan(step('a', 'abs', doc(100)))}), final(100, unit='$', evidence_ids=['table_20'])]
         result, engine = invoke(run_p1_b, script)
         self.assertEqual(result.result.answer, 100, result.history)
         self.assertEqual((result.metrics.llm_calls, result.metrics.tool_calls, result.metrics.repair_count), (4, 6, 1))
-        repair_prompt = json.loads(engine.inputs[2][-1]['content'])['repair_request']
-        self.assertEqual(repair_prompt['question'], question().question)
-        self.assertTrue(repair_prompt['evidence'])
-        self.assertIn('value_mismatch', {i['code'] for i in repair_prompt['errors']})
+        repair_prompt = engine.inputs[2][-1]['content']
+        self.assertIn(question().question, str(engine.inputs[2][:-1]))
+        self.assertIn('$100', str(engine.inputs[2][:-1]))
+        self.assertIn('Available evidence IDs:', repair_prompt)
+        self.assertIn('value_mismatch', repair_prompt)
         costs = next(e for e in result.history if e['event'] == 'repair_cost')
         self.assertEqual((costs['llm_calls'], costs['tool_calls']), (1, 2))
 
@@ -191,7 +192,7 @@ class BTests(unittest.TestCase):
 
     def test_second_error_after_plan_repair_cannot_use_react_bypass(self):
         result, engine = invoke(run_p1_b, [tool('execute_plan', plan=plan(step('a', 'divide', const(1), const(0)))),
-            planned(plan(step('a', 'divide', const(1), const(1)))),
+            json.dumps({'plan': plan(step('a', 'divide', const(1), const(1)))}),
             tool('execute_plan', plan=plan(step('b', 'divide', const(2), const(0))))])
         self.assertEqual(result.result.status, 'failed')
         self.assertEqual(result.termination_reason, 'repair_limit_exhausted')
@@ -199,7 +200,7 @@ class BTests(unittest.TestCase):
 
     def test_failed_repair_and_search_in_repair_are_terminal(self):
         bad = tool('execute_plan', plan=plan(step('a', 'divide', const(1), const(0))))
-        for response in (planned(plan(step('a', 'divide', const(1), const(0)))), tool('search_evidence', query='new'), 'broken json'):
+        for response in (json.dumps({'plan': plan(step('a', 'divide', const(1), const(0)))}), tool('search_evidence', query='new'), 'broken json'):
             result, engine = invoke(run_p1_b, [bad, response])
             self.assertEqual(result.result.status, 'failed')
             self.assertEqual(result.metrics.repair_count, 1)
@@ -222,9 +223,11 @@ class BTests(unittest.TestCase):
         script = [tool('read_evidence', evidence_id='table_20')] * 6 + [
             tool('execute_plan', plan=plan(step('a', 'abs', doc(100)))), final(100, unit='$')]
         result, engine = invoke(run_p1_b, script)
-        self.assertEqual(result.result.status, 'failed')
-        self.assertEqual(result.termination_reason, 'required_tool_budget_exhausted')
-        self.assertEqual((result.metrics.tool_calls, len(engine.inputs)), (8, 8))
+        self.assertEqual(result.result.status, 'answered')
+        self.assertEqual(result.termination_reason, 'validated_final_answered')
+        self.assertEqual((result.metrics.tool_calls, len(engine.inputs)), (7, 8))
+        self.assertFalse(any(e.get('tool') == 'execute_plan' for e in result.history if e['event'] == 'tool'))
+        self.assertEqual([e['tool'] for e in result.history if e['event'] == 'tool'][-1], 'check_inputs')
         result, engine = invoke(run_p1_b, ['bad json'] * 7 + [final(99, unit='$', evidence_ids=['table_20'])])
         self.assertEqual(result.termination_reason, 'repair_budget_exhausted')
         self.assertEqual((len(engine.inputs), result.metrics.repair_count), (8, 0))

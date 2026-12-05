@@ -78,5 +78,5 @@ D06: "남은 숫자 2~3개의 사칙연산이 1% 이내로 지운 값을 만드�
 - 10문항이라 거부 정답률은 한 문항이 10%p다. 개발 중 동작 확인용이며 수치 비교용이 아니다.
 - 원본은 FinQA dev split이다. 정보 부족 후보에는 라벨 불일치 필터가 원래 없었지만 이 스크립트는 적용한다(Q04의 "추가로 할 일").
 - 채점기는 기존 dev 정답과 합친 40개 정답 파일을 그대로 처리한다(전부 거부하면 거부 정답률 100%).
-- 현재 드라이런(`experiments/dev_dryrun.py`)은 `dev_questions.jsonl`만 읽는다. 이 문항을 드라이런에 포함하려면 검수 뒤에 설정을 추가해야 한다.
+- [`experiments/dev_dryrun.py`](../experiments/dev_dryrun.py)의 `prepare_combined_dev()`와 [`notebooks/08_Dev_DryRun.ipynb`](../notebooks/08_Dev_DryRun.ipynb)의 `INCLUDE_UNANS = True`로 `data_processed/`를 건드리지 않고 40문항(dev 30 + D06 10)을 한 번에 실행·채점할 수 있다.
 - 로컬(Windows)에서 만들었다. D01·Q09와 같은 이유로, Colab에서 같은 명령을 돌려 위 해시와 일치하는지 한 번 확인하는 것이 좋다.

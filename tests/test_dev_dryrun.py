@@ -150,8 +150,19 @@ class SummaryTests(unittest.TestCase):
         runner_code = '\n'.join(
             ''.join(c['source']) for c in json.loads((ROOT / 'notebooks' / '06_Experiment_Runner.ipynb').read_text(encoding='utf-8'))['cells']
             if c['cell_type'] == 'code')
+        analysis_code = '\n'.join(
+            ''.join(c['source']) for c in json.loads((ROOT / 'notebooks' / '07_Experiment_Analysis.ipynb').read_text(encoding='utf-8'))['cells']
+            if c['cell_type'] == 'code')
+        frozen_commit = '3a3e6c7c1d33e2bd0ea2d07c62465e182bf2eabd'
+        frozen_model = 'a09a35458c702b33eeacc393d103063234e8bc28'
+        self.assertIn(f"COMMIT = '{frozen_commit}'", runner_code)
+        self.assertIn(f"COMMIT = '{frozen_commit}'", analysis_code)
+        self.assertIn(f"revision='{frozen_model}'", runner_code)
         self.assertIn("cache_policy='gc_cuda'", runner_code)
         self.assertIn("order='random', seed=42, warmup_calls=1", runner_code)
+        self.assertIn("policies_confirmed=True", runner_code)
+        self.assertIn("shutil.which('nvidia-smi')", runner_code)
+        self.assertIn("experiments.report_table", analysis_code)
 
 
 @unittest.skipUnless(HAVE_DEPS, 'needs pydantic, langgraph, langchain-core')

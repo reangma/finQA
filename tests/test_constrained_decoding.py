@@ -511,6 +511,46 @@ class RunnerConstrainedTests(unittest.TestCase):
             RunnerConfig.model_validate(dev_dryrun.dev_config(repo, '/tmp/bad',
                                                               constrained_decoding=False, constrained_repair=False))
 
+    def test_followup_runner_notebook_09_structure_and_configs(self):
+        repo = Path(__file__).resolve().parents[1]
+        nb_path = repo / 'notebooks' / '09_Constrained_Experiment_Runner.ipynb'
+        data = json.loads(nb_path.read_text(encoding='utf-8'))
+        self.assertEqual(data['nbformat'], 4)
+        code_cells = [c for c in data['cells'] if c['cell_type'] == 'code']
+        for cell in code_cells:
+            src = ''.join(cell['source'])
+            compile(src, str(nb_path), 'exec')
+            self.assertEqual(cell['outputs'], [])
+            self.assertNotIn('\n!', '\n' + src)
+        full_code = '\n'.join(''.join(c['source']) for c in code_cells)
+        self.assertIn("REPO_URL = 'https://github.com/reangma/finQA.git'", full_code)
+        self.assertIn("COMMIT = '2b4699ebe96baf930c7939fb863165f9be66c7be'", full_code)
+        self.assertIn("REVISION = 'a09a35458c702b33eeacc393d103063234e8bc28'", full_code)
+        for spec in (*dev_dryrun.PINNED_GPU_PACKAGES, 'xgrammar==0.2.9'):
+            self.assertIn(spec, full_code)
+        preflight = ''.join(code_cells[1]['source'])
+        self.assertIn("shutil.which('nvidia-smi')", preflight)
+        self.assertIn("'T4' in gpu_name", preflight)
+        self.assertLess(preflight.index("shutil.which('nvidia-smi')"), preflight.index("'git'"))
+        self.assertLess(preflight.index("shutil.which('nvidia-smi')"), preflight.index("'pip'"))
+
+        # Execute settings + config cells with concrete member tag and validate both RunnerConfigs.
+        ns = {}
+        exec(''.join(code_cells[0]['source']), ns)
+        ns['REPO'] = repo
+        ns['MEMBER_TAG'] = 'test_rep1'
+        exec(''.join(code_cells[4]['source']), ns)
+        cfg_a = RunnerConfig.model_validate(ns['CONFIG_TRACK_A'])
+        cfg_b = RunnerConfig.model_validate(ns['CONFIG_TRACK_B'])
+        self.assertEqual(cfg_a.conditions, ['P1', 'P1+A', 'P1+B', 'M'])
+        self.assertTrue(cfg_a.constrained_decoding and cfg_a.constrained_repair)
+        self.assertEqual(cfg_b.conditions, ['M'])
+        self.assertTrue(cfg_b.constrained_decoding and not cfg_b.constrained_repair)
+        self.assertEqual(cfg_a.repetitions, [1, 2, 3])
+        self.assertEqual(cfg_b.repetitions, [1, 2, 3])
+        self.assertNotEqual(cfg_a.output, cfg_b.output)
+        self.assertNotEqual(cfg_a.common(), cfg_b.common())
+
 
 if __name__ == '__main__':
     unittest.main()

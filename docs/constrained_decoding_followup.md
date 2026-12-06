@@ -99,15 +99,16 @@
 
 ### 4-3. 실행 절차
 1. Colab 상단 메뉴에서 **`런타임 > 런타임 유형 변경 > T4 GPU`** 선택.
-2. 첫 번째 코드 셀에서 **본인 몫 3개만 수정** (상단의 `COMMIT`, `REVISION`, `GPU_PACKAGES`는 절대 수정 금지):
+2. 공유 폴더 사용 시(팀원 공통): 폴더 소유자가 `내 드라이브/finQA_v2_constrained/` 아래에 빈 폴더 `json4_all_on/`, `m_initial_only/`를 미리 만들고 편집자 권한을 공유하며, 공유받은 팀원은 Google Drive 웹의 `공유 문서함`에서 `finQA_v2_constrained` 우클릭 → **`정리 > 바로가기 추가` → `내 드라이브`** 최상위에 추가한다.
+3. 첫 번째 코드 셀에서 **본인 몫(`MEMBER_TAG`, `SELECTED_REPETITIONS`)만 수정** (`DRIVE_ROOT`는 기본값 그대로 사용, 상단 `COMMIT`·`REVISION`·`GPU_PACKAGES`는 절대 수정 금지):
    ```python
-   DRIVE_ROOT = '/content/drive/MyDrive/06_기말프로젝트/지능형소프트웨어/finQA_v2_constrained'
+   DRIVE_ROOT = '/content/drive/MyDrive/finQA_v2_constrained'
    MEMBER_TAG = 'junseong_rep1'   # 팀원마다 반드시 고유한 이름 사용
    SELECTED_REPETITIONS = [1]     # [1], [2], [3] 중 담당 회차
    ```
    - Track A만 먼저 돌리고 Track B를 나중에 돌리고 싶으면 `RUN_TRACK_B_M_INITIAL_ONLY = False`로 껐다가 다음 세션에서 `RUN_TRACK_A_JSON4_ALL_ON = False`, `RUN_TRACK_B_M_INITIAL_ONLY = True`로 실행하면 된다.
-3. 위에서부터 순서대로 셀을 실행한다. 각 트랙이 끝나면 자동으로 `inspect`와 `manifest.json` 검증(92문항, 모델·토크나이저 SHA, `v1-strict-schema`, `constrained_repair` 일치)을 수행하고 `fingerprint`를 출력한다.
-4. **중간 끊김 재개:** 같은 `DRIVE_ROOT` · `MEMBER_TAG` · `SELECTED_REPETITIONS`에서 `RESUME = True`로만 바꿔 다시 실행한다. 강제 종료로 `.writer.lock`이 남은 경우에만 다른 실행이 없음을 확인한 뒤 잠금 복구 셀(`CONFIRM_OLD_PROCESS_STOPPED = True`)을 실행하고 재개한다.
+4. 위에서부터 순서대로 셀을 실행한다. 각 트랙이 끝나면 자동으로 `inspect`와 `manifest.json` 검증(92문항, 모델·토크나이저 SHA, `v1-strict-schema`, `constrained_repair` 일치)을 수행하고 `fingerprint`를 출력한다.
+5. **중간 끊김 재개:** 같은 `DRIVE_ROOT` · `MEMBER_TAG` · `SELECTED_REPETITIONS`에서 `RESUME = True`로만 바꿔 다시 실행한다. 강제 종료로 `.writer.lock`이 남은 경우에만 다른 실행이 없음을 확인한 뒤 잠금 복구 셀(`CONFIRM_OLD_PROCESS_STOPPED = True`)을 실행하고 재개한다.
 
 ### 4-4. 주의·금지 사항
 - **동일 폴더 동시 쓰기 금지:** 팀원마다 `MEMBER_TAG`를 반드시 다르게 둔다.

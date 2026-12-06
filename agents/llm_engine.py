@@ -51,10 +51,20 @@ class TorchRuntime:
 
 
 class QwenEngine:
-    def __init__(self, tokenizer, model, *, runtime=None, clock=time.perf_counter, context_limit=None):
+    def __init__(self, tokenizer, model, *, runtime=None, clock=time.perf_counter, context_limit=None,
+                 constrained_decoding: bool = False, constraint_backend=None):
         self.tokenizer, self.model = tokenizer, model
         self.runtime = runtime if runtime is not None else TorchRuntime()
         self.clock = clock
+        self.constrained_decoding = bool(constrained_decoding)
+        if self.constrained_decoding:
+            if constraint_backend is not None:
+                self._constraint_backend = constraint_backend
+            else:
+                from .constrained_decoding import XGrammarConstraintBackend
+                self._constraint_backend = XGrammarConstraintBackend(tokenizer, model, clock=clock)
+        else:
+            self._constraint_backend = None
         limits = [v for v in (getattr(getattr(model, 'config', None), 'max_position_embeddings', None),
                              getattr(tokenizer, 'model_max_length', None), context_limit)
                   if type(v) is int and 0 < v < 1_000_000_000]
@@ -64,27 +74,34 @@ class QwenEngine:
         model.eval()
 
     @classmethod
-    def from_pretrained(cls, *, revision=None, local_files_only=False):
+    def from_pretrained(cls, *, revision=None, local_files_only=False, constrained_decoding: bool = False):
         tokenizer, model = load_model(revision=revision, local_files_only=local_files_only)
-        engine = cls(tokenizer, model)
+        engine = cls(tokenizer, model, constrained_decoding=constrained_decoding)
         engine.requested_revision = revision
         return engine
 
     def metadata(self):
         versions = {}
-        for name in ('torch', 'transformers', 'accelerate', 'bitsandbytes', 'tokenizers', 'huggingface-hub'):
+        pkg_names = ('torch', 'transformers', 'accelerate', 'bitsandbytes', 'tokenizers', 'huggingface-hub')
+        if self.constrained_decoding:
+            pkg_names = (*pkg_names, 'xgrammar')
+        for name in pkg_names:
             try:
                 versions[name] = importlib.metadata.version(name)
             except importlib.metadata.PackageNotFoundError:
                 versions[name] = None
         model_revision, tokenizer_revision = resolved_revisions(self.tokenizer, self.model)
-        return dict(model_id=MODEL_ID, requested_revision=getattr(self, 'requested_revision', None),
+        meta = dict(model_id=MODEL_ID, requested_revision=getattr(self, 'requested_revision', None),
             model_revision=model_revision,
             tokenizer_revision=tokenizer_revision, versions=versions,
             generation=dict(GENERATION_SETTINGS), context_limit=self.context_limit,
-            max_llm_calls=MAX_LLM_CALLS, max_tool_calls=MAX_TOOL_CALLS)
+            max_llm_calls=MAX_LLM_CALLS, max_tool_calls=MAX_TOOL_CALLS,
+            constrained_decoding=self.constrained_decoding)
+        if self._constraint_backend is not None:
+            meta['constrained_decoding_info'] = self._constraint_backend.metadata()
+        return meta
 
-    def generate(self, messages: list[dict]) -> GenerationResult:
+    def generate(self, messages: list[dict], *, response_format: str | None = None) -> GenerationResult:
         called = False
         input_count = output_count = None
         raw = None
@@ -121,6 +138,8 @@ class QwenEngine:
                     config.return_dict_in_generate = False
                     config.num_return_sequences = 1
                     options['generation_config'] = config
+                if self.constrained_decoding and response_format is not None:
+                    options['logits_processor'] = [self._constraint_backend.make_logits_processor(response_format)]
                 with self.runtime.inference_mode():
                     called = True
                     outputs = self.model.generate(**inputs, **options)

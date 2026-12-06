@@ -99,7 +99,7 @@ def retrieve(state):
 
 
 def plan_node(state):
-    raw = state['session'].call_llm()
+    raw = state['session'].call_llm(response_format='plan_response')
     if raw is not None:
         state['work'].response = parse_response(state['session'], raw)
     return state

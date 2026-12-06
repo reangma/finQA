@@ -1,0 +1,485 @@
+"""Generation-time JSON Schema constraints and lazy XGrammar integration.
+
+Module import stays pure-stdlib (no torch/transformers/xgrammar imports) so CPU
+offline tests and D12 unconstrained paths never pull GPU/grammar dependencies.
+
+Option 1 constraint scope:
+- JSON conditions only (P1, P1+A, P1+B, M); P0 remains plain text.
+- ToolAction.arguments is expanded into a per-tool discriminated union.
+- CalculationStep restricts operators to the 13 supported execute_plan ops and
+  enforces exact operand arity (2 for binary, 1 for unary) via fixed tuples.
+- Cross-field structural invariants representable in JSON Schema (ReadArgs
+  one_mode, CheckArgs check_mode, AgentResult answer_matches_status) are also
+  encoded; stateful/semantic checks (e.g. preceding_results_only) remain in the
+  existing strict post-generation validators.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import time
+
+BINARY_OPERATORS = (
+    'add', 'subtract', 'multiply', 'divide', 'power',
+    'greater', 'less', 'equal', 'max', 'min', 'log',
+)
+UNARY_OPERATORS = ('sqrt', 'abs')
+SUPPORTED_OPERATORS = BINARY_OPERATORS + UNARY_OPERATORS
+
+SCHEMA_NAMES = (
+    'action',
+    'final_action',
+    'plan_response',
+    'planned_response',
+    'direct_response',
+    'plan_args',
+    'check_args',
+)
+
+CONSTRAINED_SCHEMA_VERSION = 'v1-op-arity'
+
+
+def _shared_defs() -> dict:
+    nullable_str = {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
+    non_empty_str = {'type': 'string', 'minLength': 1}
+    str_list = {'type': 'array', 'items': {'type': 'string'}}
+
+    document_operand = {
+        'type': 'object',
+        'properties': {
+            'kind': {'const': 'document'},
+            'value': {'type': 'number'},
+            'evidence_id': {'$ref': '#/$defs/NonEmptyString'},
+        },
+        'required': ['kind', 'value', 'evidence_id'],
+        'additionalProperties': False,
+    }
+    constant_operand = {
+        'type': 'object',
+        'properties': {
+            'kind': {'const': 'constant'},
+            'value': {'type': 'number'},
+        },
+        'required': ['kind', 'value'],
+        'additionalProperties': False,
+    }
+    result_operand = {
+        'type': 'object',
+        'properties': {
+            'kind': {'const': 'result'},
+            'step_id': {'$ref': '#/$defs/NonEmptyString'},
+        },
+        'required': ['kind', 'step_id'],
+        'additionalProperties': False,
+    }
+    operand = {
+        'anyOf': [
+            {'$ref': '#/$defs/DocumentOperand'},
+            {'$ref': '#/$defs/ConstantOperand'},
+            {'$ref': '#/$defs/ResultOperand'},
+        ]
+    }
+    binary_step = {
+        'type': 'object',
+        'properties': {
+            'step_id': {'$ref': '#/$defs/NonEmptyString'},
+            'operator': {'enum': list(BINARY_OPERATORS)},
+            'operands': {
+                'type': 'array',
+                'prefixItems': [{'$ref': '#/$defs/Operand'}, {'$ref': '#/$defs/Operand'}],
+                'items': False,
+                'minItems': 2,
+                'maxItems': 2,
+            },
+        },
+        'required': ['step_id', 'operator', 'operands'],
+        'additionalProperties': False,
+    }
+    unary_step = {
+        'type': 'object',
+        'properties': {
+            'step_id': {'$ref': '#/$defs/NonEmptyString'},
+            'operator': {'enum': list(UNARY_OPERATORS)},
+            'operands': {
+                'type': 'array',
+                'prefixItems': [{'$ref': '#/$defs/Operand'}],
+                'items': False,
+                'minItems': 1,
+                'maxItems': 1,
+            },
+        },
+        'required': ['step_id', 'operator', 'operands'],
+        'additionalProperties': False,
+    }
+    calculation_step = {
+        'anyOf': [
+            {'$ref': '#/$defs/BinaryCalculationStep'},
+            {'$ref': '#/$defs/UnaryCalculationStep'},
+        ]
+    }
+    calculation_plan = {
+        'type': 'object',
+        'properties': {
+            'steps': {
+                'type': 'array',
+                'prefixItems': [{'$ref': '#/$defs/CalculationStep'}],
+                'items': {'$ref': '#/$defs/CalculationStep'},
+                'minItems': 1,
+            }
+        },
+        'required': ['steps'],
+        'additionalProperties': False,
+    }
+
+    answered_result = {
+        'type': 'object',
+        'properties': {
+            'status': {'const': 'answered'},
+            'answer': {'anyOf': [{'type': 'number'}, {'enum': ['yes', 'no']}]},
+            'unit': {'$ref': '#/$defs/NullableString'},
+            'evidence_ids': {'$ref': '#/$defs/StringList'},
+            'calculation_summary': {'$ref': '#/$defs/NullableString'},
+        },
+        'required': ['status', 'answer'],
+        'additionalProperties': False,
+    }
+    non_answered_result = {
+        'type': 'object',
+        'properties': {
+            'status': {'enum': ['insufficient_evidence', 'failed']},
+            'answer': {'type': 'null'},
+            'unit': {'$ref': '#/$defs/NullableString'},
+            'evidence_ids': {'$ref': '#/$defs/StringList'},
+            'calculation_summary': {'$ref': '#/$defs/NullableString'},
+        },
+        'required': ['status', 'answer'],
+        'additionalProperties': False,
+    }
+    agent_result = {
+        'anyOf': [
+            {'$ref': '#/$defs/AnsweredAgentResult'},
+            {'$ref': '#/$defs/NonAnsweredAgentResult'},
+        ]
+    }
+
+    search_args = {
+        'type': 'object',
+        'properties': {
+            'query': {'$ref': '#/$defs/NullableString'},
+        },
+        'additionalProperties': False,
+    }
+    read_args_single = {
+        'type': 'object',
+        'properties': {
+            'evidence_id': {'type': 'string'},
+            'evidence_ids': {'type': 'null'},
+        },
+        'required': ['evidence_id'],
+        'additionalProperties': False,
+    }
+    read_args_batch = {
+        'type': 'object',
+        'properties': {
+            'evidence_id': {'type': 'null'},
+            'evidence_ids': {'$ref': '#/$defs/StringList'},
+        },
+        'required': ['evidence_ids'],
+        'additionalProperties': False,
+    }
+    read_args = {
+        'anyOf': [
+            {'$ref': '#/$defs/ReadArgsSingle'},
+            {'$ref': '#/$defs/ReadArgsBatch'},
+        ]
+    }
+    plan_args = {
+        'type': 'object',
+        'properties': {
+            'plan': {'$ref': '#/$defs/CalculationPlan'},
+        },
+        'required': ['plan'],
+        'additionalProperties': False,
+    }
+    nullable_agent_result = {
+        'anyOf': [
+            {'$ref': '#/$defs/AgentResult'},
+            {'type': 'null'},
+        ]
+    }
+    check_args_plan = {
+        'type': 'object',
+        'properties': {
+            'plan': {'$ref': '#/$defs/CalculationPlan'},
+            'direct_operand': {'type': 'null'},
+            'final_result': {'$ref': '#/$defs/NullableAgentResult'},
+        },
+        'required': ['plan'],
+        'additionalProperties': False,
+    }
+    check_args_direct = {
+        'type': 'object',
+        'properties': {
+            'plan': {'type': 'null'},
+            'direct_operand': {'$ref': '#/$defs/DocumentOperand'},
+            'final_result': {'$ref': '#/$defs/NullableAgentResult'},
+        },
+        'required': ['direct_operand'],
+        'additionalProperties': False,
+    }
+    check_args_final = {
+        'type': 'object',
+        'properties': {
+            'plan': {'type': 'null'},
+            'direct_operand': {'type': 'null'},
+            'final_result': {'$ref': '#/$defs/AgentResult'},
+        },
+        'required': ['final_result'],
+        'additionalProperties': False,
+    }
+    check_args = {
+        'anyOf': [
+            {'$ref': '#/$defs/CheckArgsPlan'},
+            {'$ref': '#/$defs/CheckArgsDirect'},
+            {'$ref': '#/$defs/CheckArgsFinal'},
+        ]
+    }
+
+    search_tool_action = {
+        'type': 'object',
+        'properties': {
+            'action': {'const': 'tool'},
+            'tool': {'const': 'search_evidence'},
+            'arguments': {'$ref': '#/$defs/SearchArgs'},
+        },
+        'required': ['action', 'tool', 'arguments'],
+        'additionalProperties': False,
+    }
+    read_tool_action = {
+        'type': 'object',
+        'properties': {
+            'action': {'const': 'tool'},
+            'tool': {'const': 'read_evidence'},
+            'arguments': {'$ref': '#/$defs/ReadArgs'},
+        },
+        'required': ['action', 'tool', 'arguments'],
+        'additionalProperties': False,
+    }
+    execute_plan_tool_action = {
+        'type': 'object',
+        'properties': {
+            'action': {'const': 'tool'},
+            'tool': {'const': 'execute_plan'},
+            'arguments': {'$ref': '#/$defs/PlanArgs'},
+        },
+        'required': ['action', 'tool', 'arguments'],
+        'additionalProperties': False,
+    }
+    check_inputs_tool_action = {
+        'type': 'object',
+        'properties': {
+            'action': {'const': 'tool'},
+            'tool': {'const': 'check_inputs'},
+            'arguments': {'$ref': '#/$defs/CheckArgs'},
+        },
+        'required': ['action', 'tool', 'arguments'],
+        'additionalProperties': False,
+    }
+    final_action = {
+        'type': 'object',
+        'properties': {
+            'action': {'const': 'final'},
+            'result': {'$ref': '#/$defs/AgentResult'},
+        },
+        'required': ['action', 'result'],
+        'additionalProperties': False,
+    }
+
+    planned_response = {
+        'type': 'object',
+        'properties': {
+            'kind': {'const': 'plan'},
+            'plan': {'$ref': '#/$defs/CalculationPlan'},
+            'unit': {'$ref': '#/$defs/NullableString'},
+        },
+        'required': ['kind', 'plan'],
+        'additionalProperties': False,
+    }
+    direct_response = {
+        'type': 'object',
+        'properties': {
+            'kind': {'const': 'direct'},
+            'operand': {'$ref': '#/$defs/DocumentOperand'},
+            'unit': {'$ref': '#/$defs/NullableString'},
+        },
+        'required': ['kind', 'operand'],
+        'additionalProperties': False,
+    }
+    insufficient_response = {
+        'type': 'object',
+        'properties': {
+            'kind': {'const': 'insufficient_evidence'},
+        },
+        'required': ['kind'],
+        'additionalProperties': False,
+    }
+
+    return {
+        'NonEmptyString': non_empty_str,
+        'NullableString': nullable_str,
+        'StringList': str_list,
+        'DocumentOperand': document_operand,
+        'ConstantOperand': constant_operand,
+        'ResultOperand': result_operand,
+        'Operand': operand,
+        'BinaryCalculationStep': binary_step,
+        'UnaryCalculationStep': unary_step,
+        'CalculationStep': calculation_step,
+        'CalculationPlan': calculation_plan,
+        'AnsweredAgentResult': answered_result,
+        'NonAnsweredAgentResult': non_answered_result,
+        'AgentResult': agent_result,
+        'NullableAgentResult': nullable_agent_result,
+        'SearchArgs': search_args,
+        'ReadArgsSingle': read_args_single,
+        'ReadArgsBatch': read_args_batch,
+        'ReadArgs': read_args,
+        'PlanArgs': plan_args,
+        'CheckArgsPlan': check_args_plan,
+        'CheckArgsDirect': check_args_direct,
+        'CheckArgsFinal': check_args_final,
+        'CheckArgs': check_args,
+        'SearchToolAction': search_tool_action,
+        'ReadToolAction': read_tool_action,
+        'ExecutePlanToolAction': execute_plan_tool_action,
+        'CheckInputsToolAction': check_inputs_tool_action,
+        'FinalAction': final_action,
+        'PlannedResponse': planned_response,
+        'DirectResponse': direct_response,
+        'InsufficientResponse': insufficient_response,
+    }
+
+
+def _collect_refs(node, seen: set[str]) -> None:
+    if isinstance(node, dict):
+        ref = node.get('$ref')
+        if isinstance(ref, str) and ref.startswith('#/$defs/'):
+            seen.add(ref[len('#/$defs/'):])
+        for value in node.values():
+            _collect_refs(value, seen)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_refs(item, seen)
+
+
+def _prune_defs(root: dict, all_defs: dict) -> dict:
+    needed: set[str] = set()
+    _collect_refs(root, needed)
+    queue = list(needed)
+    while queue:
+        name = queue.pop()
+        child_refs: set[str] = set()
+        _collect_refs(all_defs[name], child_refs)
+        for ref in child_refs:
+            if ref not in needed:
+                needed.add(ref)
+                queue.append(ref)
+    result = copy.deepcopy(root)
+    if needed:
+        result['$defs'] = {name: copy.deepcopy(all_defs[name]) for name in all_defs if name in needed}
+    return result
+
+
+def build_generation_schema(name: str) -> dict:
+    """Return a self-contained Draft 2020-12 JSON Schema for a generation contract."""
+    if name not in SCHEMA_NAMES:
+        raise ValueError(f'Unknown constrained schema name: {name!r}')
+    defs = _shared_defs()
+    roots = {
+        'action': {
+            'anyOf': [
+                {'$ref': '#/$defs/SearchToolAction'},
+                {'$ref': '#/$defs/ReadToolAction'},
+                {'$ref': '#/$defs/ExecutePlanToolAction'},
+                {'$ref': '#/$defs/CheckInputsToolAction'},
+                {'$ref': '#/$defs/FinalAction'},
+            ]
+        },
+        'final_action': defs['FinalAction'],
+        'plan_response': {
+            'anyOf': [
+                {'$ref': '#/$defs/PlannedResponse'},
+                {'$ref': '#/$defs/DirectResponse'},
+                {'$ref': '#/$defs/InsufficientResponse'},
+            ]
+        },
+        'planned_response': defs['PlannedResponse'],
+        'direct_response': defs['DirectResponse'],
+        'plan_args': defs['PlanArgs'],
+        'check_args': defs['CheckArgs'],
+    }
+    return _prune_defs(roots[name], defs)
+
+
+def schema_json(name: str) -> str:
+    return json.dumps(build_generation_schema(name), ensure_ascii=False, separators=(',', ':'))
+
+
+def resolve_vocab_size(model) -> int | None:
+    """Read padded lm_head vocab_size from model.config (critical for Qwen2.5)."""
+    config = getattr(model, 'config', None)
+    vocab_size = getattr(config, 'vocab_size', None)
+    if type(vocab_size) is int and vocab_size > 0:
+        return vocab_size
+    return None
+
+
+class XGrammarConstraintBackend:
+    """Compiles all generation schemas once and creates fresh HF LogitsProcessors."""
+
+    def __init__(
+        self,
+        tokenizer,
+        model,
+        *,
+        any_whitespace: bool = True,
+        strict_mode: bool = True,
+        xgrammar_module=None,
+        clock=time.perf_counter,
+    ):
+        if xgrammar_module is None:
+            import xgrammar as xgrammar_module
+        self._xgr = xgrammar_module
+        self.any_whitespace = bool(any_whitespace)
+        self.strict_mode = bool(strict_mode)
+        self.vocab_size = resolve_vocab_size(model)
+
+        started = clock()
+        kwargs = {'vocab_size': self.vocab_size} if self.vocab_size is not None else {}
+        self.tokenizer_info = self._xgr.TokenizerInfo.from_huggingface(tokenizer, **kwargs)
+        self.compiler = self._xgr.GrammarCompiler(self.tokenizer_info)
+        self._compiled: dict[str, object] = {}
+        for name in SCHEMA_NAMES:
+            self._compiled[name] = self.compiler.compile_json_schema(
+                schema_json(name),
+                any_whitespace=self.any_whitespace,
+                strict_mode=self.strict_mode,
+            )
+        self.compile_seconds = max(0.0, clock() - started)
+
+    def make_logits_processor(self, schema_name: str):
+        if schema_name not in self._compiled:
+            raise ValueError(f'Unknown constrained schema name: {schema_name!r}')
+        return self._xgr.contrib.hf.LogitsProcessor(self._compiled[schema_name])
+
+    def metadata(self) -> dict:
+        return dict(
+            backend='xgrammar',
+            schema_version=CONSTRAINED_SCHEMA_VERSION,
+            schemas=list(SCHEMA_NAMES),
+            vocab_size=self.vocab_size,
+            any_whitespace=self.any_whitespace,
+            strict_mode=self.strict_mode,
+            compile_seconds=round(self.compile_seconds, 4),
+        )

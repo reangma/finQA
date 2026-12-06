@@ -33,6 +33,7 @@ class RunnerConfig(SchemaModel):
     pairs: list[Pair] | None = None
     resume: bool = False
     local_files_only: bool = True
+    constrained_decoding: bool = False
     main_experiment: bool = False
     policies_confirmed: bool = False
     gpu_device: int = Field(default=0, ge=0)

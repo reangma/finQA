@@ -6,7 +6,7 @@ import time
 from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 from langsmith import tracing_context
-from .actions import FinalAction, PlanArgs, CheckArgs, parse_action
+from .actions import FinalAction, PlanArgs, CheckArgs, PlannedResponse, DirectResponse, parse_action
 from .harness import Session, prepare, finish, memory_for
 from .p1 import build_p1_messages, decide
 from .plan_once import run_plan_once, execute_node, parse_response, tool_call
@@ -22,8 +22,12 @@ def verify_m(state):
     if checked is None or checked[0] != 'failed':
         return state
     original_kind = type(work.response)
+    repair_format = ('planned_response' if original_kind is PlannedResponse
+                     else 'direct_response' if original_kind is DirectResponse
+                     else 'plan_response')
     raw = request_repair(session, checked[1], target=work.response.model_dump(),
-        response_schema=original_kind.model_json_schema(), llm_needed=1, tools_needed=2)
+        response_schema=original_kind.model_json_schema(), llm_needed=1, tools_needed=2,
+        response_format=repair_format)
     if raw is None:
         return state
     work.response = parse_response(session, raw)
@@ -92,7 +96,8 @@ def b_decide(state):
         return state
     if checked[0] == 'failed':
         raw = request_repair(session, checked[1], target={'plan': state['work'].plan, 'final_result': candidate.model_dump()},
-            response_schema=FinalAction.model_json_schema(), llm_needed=1, tools_needed=1)
+            response_schema=FinalAction.model_json_schema(), llm_needed=1, tools_needed=1,
+            response_format='final_action')
         if raw is None:
             return state
         started = session.clock()
@@ -135,7 +140,8 @@ def b_tool(state):
         if output['status'] == 'invalid':
             # A voluntarily requested check must not become an uncounted repair path.
             raw = request_repair(session, output, target=action.arguments,
-                response_schema=CheckArgs.model_json_schema(), llm_needed=2, tools_needed=2)
+                response_schema=CheckArgs.model_json_schema(), llm_needed=2, tools_needed=2,
+                response_format='check_args')
             if raw is None:
                 return state
             started = session.clock()
@@ -163,7 +169,8 @@ def b_tool(state):
     if checked is None or checked[0] != 'failed':
         return state
     raw = request_repair(session, checked[1], target={'plan': work.plan},
-        response_schema=PlanArgs.model_json_schema(), llm_needed=2, tools_needed=3)
+        response_schema=PlanArgs.model_json_schema(), llm_needed=2, tools_needed=3,
+        response_format='plan_args')
     if raw is None:
         return state
     started = session.clock()

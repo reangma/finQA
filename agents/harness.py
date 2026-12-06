@@ -110,14 +110,18 @@ class Session:
     def observe(self, value):
         self.messages.append({'role': 'user', 'content': dumps({'observation': value})})
 
-    def call_llm(self):
+    def call_llm(self, *, response_format: str | None = None):
         if self.attempts >= MAX_LLM_CALLS:
             self.fail('llm_budget_exhausted')
             return None
         self.attempts += 1
+        use_constraint = response_format is not None and bool(getattr(self.engine, 'constrained_decoding', False))
         run = self.manager.on_llm_start({'name': 'QwenEngine'}, [dumps(self.messages)])[0] if self.manager else None
         try:
-            generated = self.engine.generate(copy.deepcopy(self.messages))
+            if use_constraint:
+                generated = self.engine.generate(copy.deepcopy(self.messages), response_format=response_format)
+            else:
+                generated = self.engine.generate(copy.deepcopy(self.messages))
         except Exception as exc:
             # Unexpected adapter exception has unknown costs, not an invented call.
             if run: run.on_llm_error(exc)
@@ -134,7 +138,10 @@ class Session:
             run.on_llm_error(RuntimeError(generated.error.message), response=response)
         elif run:
             run.on_llm_end(response)
-        self.record(dict(event='llm', attempt=self.attempts, **asdict(generated)))
+        event = dict(event='llm', attempt=self.attempts, **asdict(generated))
+        if use_constraint:
+            event['constrained_format'] = response_format
+        self.record(event)
         if generated.raw_response is not None:
             self.messages.append({'role': 'assistant', 'content': generated.raw_response})
         if generated.error:

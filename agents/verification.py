@@ -63,7 +63,7 @@ def validate(session, *, plan=None, execution=None, final_result=None, direct_op
     return status, report
 
 
-def request_repair(session, report, *, target, response_schema, llm_needed, tools_needed):
+def request_repair(session, report, *, target, response_schema, llm_needed, tools_needed, response_format=None):
     """Reserve all work needed to validate a repair, including the B final stage."""
     if session.repair_count >= 1:
         session.fail('repair_limit_exhausted')
@@ -76,7 +76,7 @@ def request_repair(session, report, *, target, response_schema, llm_needed, tool
         tool_latency=session.tool_latency, validation_latency=session.validation_latency, started=session.clock())
     session.messages.append({'role': 'user', 'content': _repair_prompt(session, report, target, response_schema)})
     before = dict(calls=len(session.accumulator.calls), tools=session.tool_calls, time=session.clock())
-    raw = session.call_llm()
+    raw = session.call_llm(response_format=response_format)
     calls = session.accumulator.calls[before['calls']:]
     session.record(dict(event='repair_llm', target=target, issues=report['issues'],
         calls=[asdict(c) for c in calls], latency=session.clock()-before['time']))

@@ -110,12 +110,14 @@ class Session:
     def observe(self, value):
         self.messages.append({'role': 'user', 'content': dumps({'observation': value})})
 
-    def call_llm(self, *, response_format: str | None = None):
+    def call_llm(self, *, response_format: str | None = None, is_repair: bool = False):
         if self.attempts >= MAX_LLM_CALLS:
             self.fail('llm_budget_exhausted')
             return None
         self.attempts += 1
-        use_constraint = response_format is not None and bool(getattr(self.engine, 'constrained_decoding', False))
+        engine_constrained = bool(getattr(self.engine, 'constrained_decoding', False))
+        repair_constrained = bool(getattr(self.engine, 'constrained_repair', True))
+        use_constraint = response_format is not None and engine_constrained and (not is_repair or repair_constrained)
         run = self.manager.on_llm_start({'name': 'QwenEngine'}, [dumps(self.messages)])[0] if self.manager else None
         try:
             if use_constraint:

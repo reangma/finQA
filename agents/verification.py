@@ -76,7 +76,7 @@ def request_repair(session, report, *, target, response_schema, llm_needed, tool
         tool_latency=session.tool_latency, validation_latency=session.validation_latency, started=session.clock())
     session.messages.append({'role': 'user', 'content': _repair_prompt(session, report, target, response_schema)})
     before = dict(calls=len(session.accumulator.calls), tools=session.tool_calls, time=session.clock())
-    raw = session.call_llm(response_format=response_format)
+    raw = session.call_llm(response_format=response_format, is_repair=True)
     calls = session.accumulator.calls[before['calls']:]
     session.record(dict(event='repair_llm', target=target, issues=report['issues'],
         calls=[asdict(c) for c in calls], latency=session.clock()-before['time']))

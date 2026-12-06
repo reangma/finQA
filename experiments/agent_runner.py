@@ -151,6 +151,7 @@ def run_experiment(config, *, engine_factory=None, runtime=None, provenance_fact
         factory_kwargs = dict(revision=config.revision, local_files_only=config.local_files_only)
         if config.constrained_decoding:
             factory_kwargs['constrained_decoding'] = True
+            factory_kwargs['constrained_repair'] = config.constrained_repair
         engine = factory(**factory_kwargs)
         metadata = engine.metadata()
         if metadata.get('model_id') != MODEL_ID or metadata.get('generation') != GENERATION_SETTINGS:
@@ -161,6 +162,8 @@ def run_experiment(config, *, engine_factory=None, runtime=None, provenance_fact
             raise ValueError('engine does not have constrained_decoding enabled')
         if not config.constrained_decoding and metadata.get('constrained_decoding'):
             raise ValueError('engine has unexpected constrained_decoding enabled')
+        if config.constrained_decoding and metadata.get('constrained_repair') is not config.constrained_repair:
+            raise ValueError('engine constrained_repair setting mismatch')
         if config.main_experiment:
             import re
             revisions = [metadata.get(name) for name in ('model_revision', 'tokenizer_revision')]

@@ -52,11 +52,14 @@ class TorchRuntime:
 
 class QwenEngine:
     def __init__(self, tokenizer, model, *, runtime=None, clock=time.perf_counter, context_limit=None,
-                 constrained_decoding: bool = False, constraint_backend=None):
+                 constrained_decoding: bool = False, constrained_repair: bool = True, constraint_backend=None):
         self.tokenizer, self.model = tokenizer, model
         self.runtime = runtime if runtime is not None else TorchRuntime()
         self.clock = clock
         self.constrained_decoding = bool(constrained_decoding)
+        if not self.constrained_decoding and not constrained_repair:
+            raise ValueError('constrained_repair=False requires constrained_decoding=True')
+        self.constrained_repair = bool(constrained_repair) if self.constrained_decoding else False
         if self.constrained_decoding:
             if constraint_backend is not None:
                 self._constraint_backend = constraint_backend
@@ -74,9 +77,11 @@ class QwenEngine:
         model.eval()
 
     @classmethod
-    def from_pretrained(cls, *, revision=None, local_files_only=False, constrained_decoding: bool = False):
+    def from_pretrained(cls, *, revision=None, local_files_only=False,
+                        constrained_decoding: bool = False, constrained_repair: bool = True):
         tokenizer, model = load_model(revision=revision, local_files_only=local_files_only)
-        engine = cls(tokenizer, model, constrained_decoding=constrained_decoding)
+        engine = cls(tokenizer, model, constrained_decoding=constrained_decoding,
+                     constrained_repair=constrained_repair)
         engine.requested_revision = revision
         return engine
 
@@ -97,6 +102,8 @@ class QwenEngine:
             generation=dict(GENERATION_SETTINGS), context_limit=self.context_limit,
             max_llm_calls=MAX_LLM_CALLS, max_tool_calls=MAX_TOOL_CALLS,
             constrained_decoding=self.constrained_decoding)
+        if self.constrained_decoding:
+            meta['constrained_repair'] = self.constrained_repair
         if self._constraint_backend is not None:
             meta['constrained_decoding_info'] = self._constraint_backend.metadata()
         return meta

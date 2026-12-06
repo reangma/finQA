@@ -3,15 +3,19 @@
 Module import stays pure-stdlib (no torch/transformers/xgrammar imports) so CPU
 offline tests and D12 unconstrained paths never pull GPU/grammar dependencies.
 
-Option 1 constraint scope:
+Option B (v1-strict-schema) constraint scope:
 - JSON conditions only (P1, P1+A, P1+B, M); P0 remains plain text.
-- ToolAction.arguments is expanded into a per-tool discriminated union.
-- CalculationStep restricts operators to the 13 supported execute_plan ops and
-  enforces exact operand arity (2 for binary, 1 for unary) via fixed tuples.
-- Cross-field structural invariants representable in JSON Schema (ReadArgs
-  one_mode, CheckArgs check_mode, AgentResult answer_matches_status) are also
-  encoded; stateful/semantic checks (e.g. preceding_results_only) remain in the
-  existing strict post-generation validators.
+- ToolAction.arguments is expanded into a per-tool discriminated union matching
+  agents.actions.ARGUMENT_SCHEMAS.
+- CalculationStep matches v1 agents.schemas.CalculationStep exactly:
+  operator pattern ^[A-Za-z][A-Za-z0-9_]*$ and operands minItems=1 (no
+  execute_plan operator enum or arity restrictions, keeping execution/repair
+  error boundaries identical to v1).
+- Cross-field structural invariants already enforced by v1 Pydantic validators
+  (ReadArgs one_mode, CheckArgs check_mode, AgentResult answer_matches_status)
+  are encoded in JSON Schema; stateful/semantic checks (e.g.
+  preceding_results_only) remain in the existing strict post-generation
+  validators.
 """
 
 from __future__ import annotations
@@ -20,12 +24,7 @@ import copy
 import json
 import time
 
-BINARY_OPERATORS = (
-    'add', 'subtract', 'multiply', 'divide', 'power',
-    'greater', 'less', 'equal', 'max', 'min', 'log',
-)
-UNARY_OPERATORS = ('sqrt', 'abs')
-SUPPORTED_OPERATORS = BINARY_OPERATORS + UNARY_OPERATORS
+OPERATOR_PATTERN = r'^[A-Za-z][A-Za-z0-9_]*$'
 
 SCHEMA_NAMES = (
     'action',
@@ -37,7 +36,7 @@ SCHEMA_NAMES = (
     'check_args',
 )
 
-CONSTRAINED_SCHEMA_VERSION = 'v1-op-arity'
+CONSTRAINED_SCHEMA_VERSION = 'v1-strict-schema'
 
 
 def _shared_defs() -> dict:
@@ -80,43 +79,23 @@ def _shared_defs() -> dict:
             {'$ref': '#/$defs/ResultOperand'},
         ]
     }
-    binary_step = {
+    calculation_step = {
         'type': 'object',
         'properties': {
             'step_id': {'$ref': '#/$defs/NonEmptyString'},
-            'operator': {'enum': list(BINARY_OPERATORS)},
-            'operands': {
-                'type': 'array',
-                'prefixItems': [{'$ref': '#/$defs/Operand'}, {'$ref': '#/$defs/Operand'}],
-                'items': False,
-                'minItems': 2,
-                'maxItems': 2,
+            'operator': {
+                'type': 'string',
+                'pattern': OPERATOR_PATTERN,
             },
-        },
-        'required': ['step_id', 'operator', 'operands'],
-        'additionalProperties': False,
-    }
-    unary_step = {
-        'type': 'object',
-        'properties': {
-            'step_id': {'$ref': '#/$defs/NonEmptyString'},
-            'operator': {'enum': list(UNARY_OPERATORS)},
             'operands': {
                 'type': 'array',
                 'prefixItems': [{'$ref': '#/$defs/Operand'}],
-                'items': False,
+                'items': {'$ref': '#/$defs/Operand'},
                 'minItems': 1,
-                'maxItems': 1,
             },
         },
         'required': ['step_id', 'operator', 'operands'],
         'additionalProperties': False,
-    }
-    calculation_step = {
-        'anyOf': [
-            {'$ref': '#/$defs/BinaryCalculationStep'},
-            {'$ref': '#/$defs/UnaryCalculationStep'},
-        ]
     }
     calculation_plan = {
         'type': 'object',
@@ -333,8 +312,6 @@ def _shared_defs() -> dict:
         'ConstantOperand': constant_operand,
         'ResultOperand': result_operand,
         'Operand': operand,
-        'BinaryCalculationStep': binary_step,
-        'UnaryCalculationStep': unary_step,
         'CalculationStep': calculation_step,
         'CalculationPlan': calculation_plan,
         'AnsweredAgentResult': answered_result,

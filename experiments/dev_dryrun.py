@@ -112,7 +112,7 @@ def prepare_combined_dev(repo, bundle_dir):
 
 
 def dev_config(repo, output, *, revision='main', question_ids=None, resume=False, cache_policy='none',
-               bundle_dir=None, constrained_decoding=False, conditions=None):
+               bundle_dir=None, constrained_decoding=False, constrained_repair=True, conditions=None):
     """RunnerConfig dict for a dev dry run over selected conditions, repetition 1.
 
     When bundle_dir is given, prepares and targets the 40-question combined dev set
@@ -138,6 +138,10 @@ def dev_config(repo, output, *, revision='main', question_ids=None, resume=False
         resume=resume)
     if constrained_decoding:
         config['constrained_decoding'] = True
+        if not constrained_repair:
+            config['constrained_repair'] = False
+    elif not constrained_repair:
+        config['constrained_repair'] = False
     return config
 
 

@@ -1,4 +1,4 @@
-"""Tests for Option 1 constrained decoding schemas, XGrammar backend, agents, and runner."""
+"""Tests for v1-strict-schema constrained decoding, repair toggle, XGrammar backend, agents, and runner."""
 
 from __future__ import annotations
 
@@ -14,10 +14,9 @@ from unittest.mock import Mock
 
 from agents.actions import CheckArgs, FinalAction, PlanArgs, PlanResponse, parse_action
 from agents.constrained_decoding import (
-    BINARY_OPERATORS,
     CONSTRAINED_SCHEMA_VERSION,
+    OPERATOR_PATTERN,
     SCHEMA_NAMES,
-    UNARY_OPERATORS,
     XGrammarConstraintBackend,
     build_generation_schema,
     resolve_vocab_size,
@@ -29,6 +28,7 @@ from agents.output_parser import parse_json, validate_schema
 from agents.p0 import run_p0
 from agents.p1 import run_p1
 from agents.plan_once import run_p1_a
+from agents.schemas import CalculationStep
 from agents.strategies import run_m, run_p1_b
 from agents.tools.execute_plan import execute_plan
 from experiments import dev_dryrun
@@ -45,8 +45,9 @@ HAVE_XGRAMMAR = importlib.util.find_spec('xgrammar') is not None
 class RecordingConstrainedEngine(FakeEngine):
     constrained_decoding = True
 
-    def __init__(self, outputs, clock):
+    def __init__(self, outputs, clock, *, constrained_repair: bool = True):
         super().__init__(outputs, clock)
+        self.constrained_repair = constrained_repair
         self.formats = []
 
     def generate(self, messages, *, response_format=None):
@@ -62,6 +63,7 @@ class RecordingConstrainedEngine(FakeEngine):
             generation=GENERATION_SETTINGS,
             versions={'fake': '1', 'xgrammar': '0.2.9'},
             constrained_decoding=True,
+            constrained_repair=self.constrained_repair,
             constrained_decoding_info={'backend': 'fake', 'schema_version': CONSTRAINED_SCHEMA_VERSION},
         )
 
@@ -108,10 +110,14 @@ import agents.constrained_decoding, agents.llm_engine
         with self.assertRaises(ValueError):
             build_generation_schema('unknown_schema')
 
-    def test_operator_lists_match_execute_plan(self):
-        from agents.tools.execute_plan import _ARITY
-        self.assertEqual(set(BINARY_OPERATORS), {k for k, v in _ARITY.items() if v == 2})
-        self.assertEqual(set(UNARY_OPERATORS), {k for k, v in _ARITY.items() if v == 1})
+    def test_calculation_step_matches_v1_pydantic_schema(self):
+        v1_step = CalculationStep.model_json_schema()
+        gen_step = build_generation_schema('plan_response')['$defs']['CalculationStep']
+        self.assertEqual(gen_step['properties']['operator']['pattern'], OPERATOR_PATTERN)
+        self.assertEqual(v1_step['properties']['operator']['pattern'], OPERATOR_PATTERN)
+        self.assertNotIn('enum', gen_step['properties']['operator'])
+        self.assertEqual(gen_step['properties']['operands']['minItems'], 1)
+        self.assertNotIn('maxItems', gen_step['properties']['operands'])
 
     def test_resolve_vocab_size_reads_model_config(self):
         self.assertEqual(resolve_vocab_size(SimpleNamespace(config=SimpleNamespace(vocab_size=152064))), 152064)
@@ -185,14 +191,33 @@ class RealXGrammarCompilationTests(unittest.TestCase):
                 elif name == 'check_args':
                     self.assertIsNone(validate_schema(parsed, CheckArgs).error_code)
 
+    def test_v1_schema_allows_execution_level_operator_and_arity_errors(self):
+        # Under v1-strict-schema, unsupported operators and wrong arities stay in
+        # execute_plan/B repair scope instead of being blocked at generation time.
+        exec_error_cases = [
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"document","operands":[{"kind":"document","value":1,"evidence_id":"t1"}]}]}}', 'unsupported_operator'),
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"constant","value":1}]}]}}', 'arity'),
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"constant","value":1},{"kind":"constant","value":2},{"kind":"constant","value":3}]}]}}', 'arity'),
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"sqrt","operands":[{"kind":"constant","value":1},{"kind":"constant","value":2}]}]}}', 'arity'),
+        ]
+        for name, raw, expected_code in exec_error_cases:
+            with self.subTest(schema=name, raw=raw):
+                self.assertTrue(self.accepts(name, raw))
+                parsed = parse_json(raw)
+                validated = validate_schema(parsed, PlanResponse)
+                self.assertIsNone(validated.error_code)
+                outcome = execute_plan(validated.value.root.plan)
+                self.assertEqual(outcome.status, 'error')
+                self.assertIn(expected_code, {i.code for i in outcome.issues})
+
     def test_invalid_payloads_rejected_by_xgrammar(self):
         invalid = [
             ('plan_response', '{"kind":"planned_response","plan":{"steps":[{"step_id":"s1","operator":"abs","operands":[{"kind":"constant","value":1}]}]}}'),
             ('plan_response', '{"kind":"plan","plan":{"steps":[]}}'),
-            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"document","operands":[{"kind":"document","value":1,"evidence_id":"t1"}]}]}}'),
-            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"constant","value":1}]}]}}'),
-            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"constant","value":1},{"kind":"constant","value":2},{"kind":"constant","value":3}]}]}}'),
-            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"sqrt","operands":[{"kind":"constant","value":1},{"kind":"constant","value":2}]}]}}'),
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"","operands":[{"kind":"constant","value":1}]}]}}'),
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"1add","operands":[{"kind":"constant","value":1}]}]}}'),
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add-1","operands":[{"kind":"constant","value":1}]}]}}'),
+            ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[]}]}}'),
             ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"table","value":1,"evidence_id":"t1"},{"kind":"constant","value":2}]}]}}'),
             ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"constant","value":1,"unit":"%"},{"kind":"constant","value":2}]}]}}'),
             ('plan_response', '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"abs","operands":[{"kind":"constant","value":1}]}],"unit":"%"}}'),
@@ -266,17 +291,32 @@ class BackendAndEngineTests(unittest.TestCase):
 
         unconstrained = QwenEngine(tok, model, runtime=runtime, clock=clock)
         self.assertFalse(unconstrained.constrained_decoding)
+        self.assertFalse(unconstrained.constrained_repair)
         self.assertFalse(unconstrained.metadata()['constrained_decoding'])
+        self.assertNotIn('constrained_repair', unconstrained.metadata())
         unconstrained.generate([{'role': 'user', 'content': 'q'}], response_format='plan_response')
         self.assertNotIn('logits_processor', model.calls[-1])
+
+        with self.assertRaises(ValueError):
+            QwenEngine(tok, model, runtime=runtime, clock=clock,
+                       constrained_decoding=False, constrained_repair=False)
 
         fake_xgr, _, created = self._fake_xgrammar()
         backend = XGrammarConstraintBackend(tok, model, xgrammar_module=fake_xgr)
         constrained = QwenEngine(tok, model, runtime=runtime, clock=clock,
                                  constrained_decoding=True, constraint_backend=backend)
         self.assertTrue(constrained.constrained_decoding)
+        self.assertTrue(constrained.constrained_repair)
         self.assertTrue(constrained.metadata()['constrained_decoding'])
+        self.assertTrue(constrained.metadata()['constrained_repair'])
         self.assertIn('constrained_decoding_info', constrained.metadata())
+
+        initial_only = QwenEngine(tok, model, runtime=runtime, clock=clock,
+                                  constrained_decoding=True, constrained_repair=False,
+                                  constraint_backend=backend)
+        self.assertTrue(initial_only.constrained_decoding)
+        self.assertFalse(initial_only.constrained_repair)
+        self.assertFalse(initial_only.metadata()['constrained_repair'])
 
         # Warmup / P0: response_format=None -> no logits processor.
         constrained.generate([{'role': 'user', 'content': 'warmup'}])
@@ -326,6 +366,33 @@ class AgentFormatRoutingTests(unittest.TestCase):
         run2 = run_m(question(), eng2, memory_monitor=self._monitor())
         self.assertEqual(run2.result.status, 'answered')
         self.assertEqual(eng2.formats, ['plan_response', 'direct_response'])
+
+    def test_diagnostic_constrained_repair_false_disables_repair_turn_only(self):
+        bad_plan = '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"document","value":999,"evidence_id":"table_20"},{"kind":"constant","value":1}]}]}}'
+        good_plan = '{"kind":"plan","plan":{"steps":[{"step_id":"s1","operator":"add","operands":[{"kind":"document","value":100,"evidence_id":"table_20"},{"kind":"constant","value":1}]}]}}'
+        eng = RecordingConstrainedEngine([bad_plan, good_plan], Clock(), constrained_repair=False)
+        run = run_m(question(), eng, memory_monitor=self._monitor())
+        self.assertEqual(run.result.status, 'answered')
+        self.assertEqual(eng.formats, ['plan_response', None])
+        llm_events = [e for e in run.history if e.get('event') == 'llm']
+        self.assertEqual(len(llm_events), 2)
+        self.assertEqual(llm_events[0].get('constrained_format'), 'plan_response')
+        self.assertNotIn('constrained_format', llm_events[1])
+
+        # P1+B with constrained_repair=False keeps ReAct turns constrained and leaves repair unconstrained.
+        bad_plan_dict = {'steps': [{'step_id': 's1', 'operator': 'add', 'operands': [
+            {'kind': 'document', 'value': 999, 'evidence_id': 'table_20'}, {'kind': 'constant', 'value': 1}]}]}
+        good_plan_dict = {'steps': [{'step_id': 's1', 'operator': 'add', 'operands': [
+            {'kind': 'document', 'value': 100, 'evidence_id': 'table_20'}, {'kind': 'constant', 'value': 1}]}]}
+        eng_b = RecordingConstrainedEngine([
+            tool('read_evidence', evidence_id='table_20'),
+            tool('execute_plan', plan=bad_plan_dict),
+            json.dumps({'plan': good_plan_dict}),
+            final(101, unit='$', evidence_ids=['table_20']),
+        ], Clock(), constrained_repair=False)
+        run_b = run_p1_b(question(), eng_b, memory_monitor=self._monitor())
+        self.assertEqual(run_b.result.status, 'answered')
+        self.assertEqual(eng_b.formats, ['action', 'action', None, 'action'])
 
     def test_p1_b_routes_repair_formats_for_plan_check_and_final(self):
         # 1) execute_plan repair -> plan_args
@@ -382,8 +449,33 @@ class RunnerConstrainedTests(unittest.TestCase):
             run_experiment(RunnerConfig(**(base | {'output': str(root / 'on'), 'constrained_decoding': True})),
                            engine_factory=factory_on, runtime=Runtime(), provenance_factory=code)
             factory_on.assert_called_once_with(revision='test-revision', local_files_only=True,
-                                               constrained_decoding=True)
+                                               constrained_decoding=True, constrained_repair=True)
             self.assertEqual(eng_on.formats, [None, None, 'plan_response'])
+
+            # Diagnostic initial-only run passes constrained_repair=False and separates fingerprints.
+            eng_diag = RecordingConstrainedEngine(['1', '100', '{"kind":"insufficient_evidence"}'], Clock(),
+                                                  constrained_repair=False)
+            factory_diag = Mock(return_value=eng_diag)
+            run_experiment(RunnerConfig(**(base | {'output': str(root / 'diag'),
+                                                   'constrained_decoding': True, 'constrained_repair': False})),
+                           engine_factory=factory_diag, runtime=Runtime(), provenance_factory=code)
+            factory_diag.assert_called_once_with(revision='test-revision', local_files_only=True,
+                                                 constrained_decoding=True, constrained_repair=False)
+            with self.assertRaises(ValueError):
+                merge([root / 'on', root / 'diag'], root / 'merged_diag')
+
+            # Repair metadata mismatch is rejected before executing questions.
+            with self.assertRaises(ValueError):
+                run_experiment(RunnerConfig(**(base | {'output': str(root / 'bad_repair'),
+                                                       'constrained_decoding': True, 'constrained_repair': False})),
+                               engine_factory=Mock(return_value=RecordingConstrainedEngine(['1'], Clock(),
+                                                                                            constrained_repair=True)),
+                               runtime=Runtime(), provenance_factory=code)
+
+            # constrained_repair=False without constrained_decoding=True is rejected by RunnerConfig.
+            with self.assertRaises(ValueError):
+                RunnerConfig(**(base | {'output': str(root / 'invalid_cfg'),
+                                        'constrained_decoding': False, 'constrained_repair': False}))
 
             # Metadata mismatch rejected before executing questions.
             from test_experiment_runner import Engine as UnconstrainedEngine
@@ -402,9 +494,22 @@ class RunnerConstrainedTests(unittest.TestCase):
     def test_dev_config_toggle(self):
         repo = Path(__file__).resolve().parents[1]
         cfg_off = dev_dryrun.dev_config(repo, '/tmp/off')
-        cfg_on = dev_dryrun.dev_config(repo, '/tmp/on', constrained_decoding=True)
+        cfg_on = dev_dryrun.dev_config(repo, '/tmp/on', constrained_decoding=True,
+                                       conditions=dev_dryrun.JSON_CONDITIONS)
+        cfg_diag = dev_dryrun.dev_config(repo, '/tmp/diag', constrained_decoding=True,
+                                         constrained_repair=False, conditions=['M'])
         self.assertNotIn('constrained_decoding', cfg_off)
+        self.assertNotIn('constrained_repair', cfg_off)
         self.assertTrue(cfg_on['constrained_decoding'])
+        self.assertNotIn('constrained_repair', cfg_on)
+        self.assertEqual(cfg_on['conditions'], dev_dryrun.JSON_CONDITIONS)
+        self.assertTrue(cfg_diag['constrained_decoding'])
+        self.assertFalse(cfg_diag['constrained_repair'])
+        self.assertEqual(cfg_diag['conditions'], ['M'])
+        self.assertFalse(RunnerConfig.model_validate(cfg_diag).constrained_repair)
+        with self.assertRaises(ValueError):
+            RunnerConfig.model_validate(dev_dryrun.dev_config(repo, '/tmp/bad',
+                                                              constrained_decoding=False, constrained_repair=False))
 
 
 if __name__ == '__main__':

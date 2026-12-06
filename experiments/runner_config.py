@@ -33,6 +33,8 @@ class RunnerConfig(SchemaModel):
     pairs: list[Pair] | None = None
     resume: bool = False
     local_files_only: bool = True
+    constrained_decoding: bool = False
+    constrained_repair: bool = True
     main_experiment: bool = False
     policies_confirmed: bool = False
     gpu_device: int = Field(default=0, ge=0)
@@ -55,6 +57,8 @@ class RunnerConfig(SchemaModel):
             keys = [(p.qid, p.condition) for p in self.pairs]
             if not keys or len(keys) != len(set(keys)):
                 raise ValueError('pairs must be nonempty and unique')
+        if not self.constrained_repair and not self.constrained_decoding:
+            raise ValueError('constrained_repair=False requires constrained_decoding=True')
         if self.main_experiment and (not self.policies_confirmed or set(self.conditions) != set(CONDITIONS)
                                      or self.repetitions != [1, 2, 3]):
             raise ValueError('main study requires confirmed policies, five conditions and repetitions 1,2,3')

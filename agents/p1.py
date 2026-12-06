@@ -45,7 +45,7 @@ def decide(state: GraphState, *, force_final=False):
     final_only = session.final_only or force_final
     if final_only:
         session.messages.append({'role': 'user', 'content': 'Execution budget: this call permits only a final action. No tool may run. Return answered, insufficient_evidence, or failed according to the information available; exhaustion alone is not insufficient evidence.'})
-    raw = session.call_llm()
+    raw = session.call_llm(response_format='final_action' if final_only else 'action')
     if raw is None:
         return state
     begin = session.clock()

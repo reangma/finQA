@@ -21,6 +21,7 @@ from statistics import mean
 MAIN_QUESTIONS = 92
 MAIN_REPETITIONS = 3
 CONDITIONS = ['P0', 'P1', 'P1+A', 'P1+B', 'M']
+JSON_CONDITIONS = ['P1', 'P1+A', 'P1+B', 'M']
 PINNED_GPU_PACKAGES = (
     'transformers==5.24.0',
     'accelerate==1.16.0',
@@ -111,8 +112,8 @@ def prepare_combined_dev(repo, bundle_dir):
 
 
 def dev_config(repo, output, *, revision='main', question_ids=None, resume=False, cache_policy='none',
-               bundle_dir=None):
-    """RunnerConfig dict for a dev dry run over all five conditions, repetition 1.
+               bundle_dir=None, constrained_decoding=False, constrained_repair=True, conditions=None):
+    """RunnerConfig dict for a dev dry run over selected conditions, repetition 1.
 
     When bundle_dir is given, prepares and targets the 40-question combined dev set
     (dev 30 + D06 dev_unans 10) without touching data_processed/.
@@ -124,16 +125,24 @@ def dev_config(repo, output, *, revision='main', question_ids=None, resume=False
     else:
         questions = (repo / 'data_processed' / 'dev_questions.jsonl').as_posix()
         manifest = (repo / 'data_processed' / 'manifest.json').as_posix()
-    return dict(
+    config = dict(
         questions=questions,
         dataset_manifest=manifest,
         output=str(output), revision=revision, local_files_only=False,
-        conditions=list(CONDITIONS), repetitions=[1], question_ids=question_ids,
+        conditions=list(CONDITIONS if conditions is None else conditions),
+        repetitions=[1], question_ids=question_ids,
         # order/seed/warmup_calls match D09; cache_policy defaults to 'none' and can be set to 'gc_cuda' for #2 VRAM pilot.
         order='random', seed=42, warmup_calls=1, warmup_prompt='Reply with the number 1.',
         cache_policy=cache_policy, synchronize=True, memory_interval_seconds=0.1,
         gpu_device=0, nvidia_device='0', main_experiment=False, policies_confirmed=False,
         resume=resume)
+    if constrained_decoding:
+        config['constrained_decoding'] = True
+        if not constrained_repair:
+            config['constrained_repair'] = False
+    elif not constrained_repair:
+        config['constrained_repair'] = False
+    return config
 
 
 def measure_monitor_overhead(repeats=20, *, monitor_factory=None, clock=time.perf_counter):

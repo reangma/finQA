@@ -66,7 +66,7 @@ class Runtime:
         import torch
         versions = {}
         for name in ('torch', 'transformers', 'accelerate', 'bitsandbytes', 'tokenizers',
-                     'huggingface-hub', 'langgraph', 'langchain-core', 'pydantic'):
+                     'huggingface-hub', 'langgraph', 'langchain-core', 'pydantic', 'xgrammar'):
             try:
                 versions[name] = importlib.metadata.version(name)
             except importlib.metadata.PackageNotFoundError:
@@ -148,12 +148,22 @@ def run_experiment(config, *, engine_factory=None, runtime=None, provenance_fact
             raise ValueError('Nonempty destination without valid manifest')
         runtime.seed(config.seed)
         factory = engine_factory or QwenEngine.from_pretrained
-        engine = factory(revision=config.revision, local_files_only=config.local_files_only)
+        factory_kwargs = dict(revision=config.revision, local_files_only=config.local_files_only)
+        if config.constrained_decoding:
+            factory_kwargs['constrained_decoding'] = True
+            factory_kwargs['constrained_repair'] = config.constrained_repair
+        engine = factory(**factory_kwargs)
         metadata = engine.metadata()
         if metadata.get('model_id') != MODEL_ID or metadata.get('generation') != GENERATION_SETTINGS:
             raise ValueError('engine violates common model/generation settings')
         if metadata.get('requested_revision') != config.revision:
             raise ValueError('engine requested revision mismatch')
+        if config.constrained_decoding and not metadata.get('constrained_decoding'):
+            raise ValueError('engine does not have constrained_decoding enabled')
+        if not config.constrained_decoding and metadata.get('constrained_decoding'):
+            raise ValueError('engine has unexpected constrained_decoding enabled')
+        if config.constrained_decoding and metadata.get('constrained_repair') is not config.constrained_repair:
+            raise ValueError('engine constrained_repair setting mismatch')
         if config.main_experiment:
             import re
             revisions = [metadata.get(name) for name in ('model_revision', 'tokenizer_revision')]

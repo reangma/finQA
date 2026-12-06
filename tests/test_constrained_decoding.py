@@ -45,9 +45,12 @@ HAVE_XGRAMMAR = importlib.util.find_spec('xgrammar') is not None
 class RecordingConstrainedEngine(FakeEngine):
     constrained_decoding = True
 
-    def __init__(self, outputs, clock, *, constrained_repair: bool = True):
+    def __init__(self, outputs, clock, *, constrained_repair: bool = True,
+                 compile_seconds: float | None = None, schema_version: str = CONSTRAINED_SCHEMA_VERSION):
         super().__init__(outputs, clock)
         self.constrained_repair = constrained_repair
+        self.compile_seconds = compile_seconds
+        self.schema_version = schema_version
         self.formats = []
 
     def generate(self, messages, *, response_format=None):
@@ -55,6 +58,9 @@ class RecordingConstrainedEngine(FakeEngine):
         return super().generate(messages)
 
     def metadata(self):
+        info = {'backend': 'fake', 'schema_version': self.schema_version}
+        if self.compile_seconds is not None:
+            info['compile_seconds'] = self.compile_seconds
         return dict(
             model_id=MODEL_ID,
             requested_revision='test-revision',
@@ -64,7 +70,7 @@ class RecordingConstrainedEngine(FakeEngine):
             versions={'fake': '1', 'xgrammar': '0.2.9'},
             constrained_decoding=True,
             constrained_repair=self.constrained_repair,
-            constrained_decoding_info={'backend': 'fake', 'schema_version': CONSTRAINED_SCHEMA_VERSION},
+            constrained_decoding_info=info,
         )
 
 
@@ -550,6 +556,71 @@ class RunnerConstrainedTests(unittest.TestCase):
         self.assertEqual(cfg_b.repetitions, [1, 2, 3])
         self.assertNotEqual(cfg_a.output, cfg_b.output)
         self.assertNotEqual(cfg_a.common(), cfg_b.common())
+
+    def test_merge_allows_compile_seconds_difference_and_preserves_audit_metadata(self):
+        from experiments.runner_storage import export, load, read_store
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            qfile = root / 'questions.jsonl'
+            qfile.write_text(question().model_copy(update={'qid': 'q1'}).model_dump_json(), encoding='utf-8')
+            base = dict(questions=str(qfile), revision='test-revision', order='sequential', seed=7,
+                        warmup_calls=1, cache_policy='none', synchronize=False,
+                        repetitions=[1, 2], conditions=['P1+A'], constrained_decoding=True,
+                        constrained_repair=True)
+            code = lambda: dict(commit='test', source_sha256='source', branch='test', worktree_status='')
+
+            run_experiment(RunnerConfig(**(base | {'output': str(root / 'rep1'), 'selected_repetitions': [1]})),
+                           engine_factory=Mock(return_value=RecordingConstrainedEngine(
+                               ['1', '{"kind":"insufficient_evidence"}'], Clock(), compile_seconds=1.0505)),
+                           runtime=Runtime(), provenance_factory=code)
+            run_experiment(RunnerConfig(**(base | {'output': str(root / 'rep2'), 'selected_repetitions': [2]})),
+                           engine_factory=Mock(return_value=RecordingConstrainedEngine(
+                               ['1', '{"kind":"insufficient_evidence"}'], Clock(), compile_seconds=1.3763)),
+                           runtime=Runtime(), provenance_factory=code)
+
+            inv = merge([root / 'rep1', root / 'rep2'], root / 'merged')
+            self.assertEqual((inv['actual'], inv['expected'], inv['missing']), (2, 2, []))
+            manifest, sessions, records = read_store(root / 'merged')
+            self.assertEqual(len(sessions), 2)
+            self.assertEqual(len(records), 2)
+            self.assertNotIn('compile_seconds', manifest['common']['engine']['constrained_decoding_info'])
+            self.assertEqual(sorted(manifest['merged_source_compile_seconds'].values()), [1.0505, 1.3763])
+            for s in sessions.values():
+                self.assertIn('source_fingerprint', s)
+            # Original shard manifests remain completely untouched.
+            self.assertEqual(
+                load(root / 'rep1' / 'manifest.json')['common']['engine']['constrained_decoding_info']['compile_seconds'],
+                1.0505,
+            )
+            export(root / 'merged', root / 'exported')
+            self.assertTrue((root / 'exported' / 'metrics.csv').exists())
+
+            # Different schema_version is still rejected even when compile_seconds differs.
+            run_experiment(RunnerConfig(**(base | {'output': str(root / 'bad_schema'), 'selected_repetitions': [2]})),
+                           engine_factory=Mock(return_value=RecordingConstrainedEngine(
+                               ['1', '{"kind":"insufficient_evidence"}'], Clock(),
+                               compile_seconds=0.85, schema_version='v1-op-arity')),
+                           runtime=Runtime(), provenance_factory=code)
+            with self.assertRaises(ValueError):
+                merge([root / 'rep1', root / 'bad_schema'], root / 'merged_bad')
+
+    def test_analysis_notebook_10_structure(self):
+        import re
+        repo = Path(__file__).resolve().parents[1]
+        nb_path = repo / 'notebooks' / '10_Constrained_Analysis.ipynb'
+        data = json.loads(nb_path.read_text(encoding='utf-8'))
+        self.assertEqual(data['nbformat'], 4)
+        code_cells = [c for c in data['cells'] if c['cell_type'] == 'code']
+        for cell in code_cells:
+            src = ''.join(cell['source'])
+            compile(src, str(nb_path), 'exec')
+            self.assertEqual(cell['outputs'], [])
+            self.assertNotIn('\n!', '\n' + src)
+        full_code = '\n'.join(''.join(c['source']) for c in code_cells)
+        self.assertIn("REPO_URL = 'https://github.com/reangma/finQA.git'", full_code)
+        self.assertIsNotNone(re.search(r"COMMIT = '[0-9a-f]{40}'", full_code))
+        for fragment in ('jeunsong_rep1', 'jongchan_rep2', 'semin_rep3', '1104', '276', 'report_table'):
+            self.assertIn(fragment, full_code)
 
 
 if __name__ == '__main__':

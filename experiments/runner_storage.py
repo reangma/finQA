@@ -1,6 +1,7 @@
 """Checksummed per-run JSON, exclusive writer lock, explicit merge/export."""
 
 from contextlib import contextmanager
+import copy
 import csv
 import hashlib
 import json
@@ -120,16 +121,35 @@ def inventory(path):
                 sessions=list(sessions), fingerprint=manifest['fingerprint'])
 
 
+def _strip_ephemeral_compile_seconds(common):
+    """Strip session-specific XGrammar compile wall time for cross-shard merge comparison."""
+    normalized = copy.deepcopy(common)
+    engine = normalized.get('engine')
+    if isinstance(engine, dict):
+        info = engine.get('constrained_decoding_info')
+        if isinstance(info, dict) and 'compile_seconds' in info:
+            return normalized, info.pop('compile_seconds')
+    return normalized, None
+
+
 def merge(sources, output):
     if not sources:
         raise ValueError('at least one source required')
     manifest = None
+    normalized_common = None
+    needs_compile_normalization = False
+    compile_seconds_by_session = {}
     sessions, records, warmups = {}, {}, {}
     for source in sources:
         current, incoming_sessions, incoming = read_store(source)
-        if manifest is not None and current['common'] != manifest['common']:
-            raise ValueError('incompatible experiment conditions/data/code/model metadata')
+        current_normalized, compile_seconds = _strip_ephemeral_compile_seconds(current['common'])
+        if manifest is not None:
+            if current['common'] != manifest['common']:
+                if current_normalized != normalized_common:
+                    raise ValueError('incompatible experiment conditions/data/code/model metadata')
+                needs_compile_normalization = True
         manifest = current
+        normalized_common = current_normalized
         duplicate = records.keys() & incoming.keys()
         if duplicate:
             raise ValueError(f'duplicate executions: {sorted(duplicate)}')
@@ -137,12 +157,30 @@ def merge(sources, output):
             if sid in sessions and sessions[sid] != session:
                 raise ValueError('conflicting session metadata')
             sessions[sid] = session
+            if compile_seconds is not None:
+                compile_seconds_by_session[sid] = compile_seconds
         records.update(incoming)
         for file in Path(source).glob('warmup-*.json'):
             value = load(file)
             if file.name in warmups and warmups[file.name] != value:
                 raise ValueError('conflicting warmup records')
             warmups[file.name] = value
+    if needs_compile_normalization:
+        merged_fingerprint = digest(normalized_common)
+        manifest = dict(
+            format_version=1,
+            common=normalized_common,
+            fingerprint=merged_fingerprint,
+            merged_source_compile_seconds=compile_seconds_by_session,
+        )
+        sessions = {
+            sid: dict(session, source_fingerprint=session['fingerprint'], fingerprint=merged_fingerprint)
+            for sid, session in sessions.items()
+        }
+        records = {
+            identity: dict(record, fingerprint=merged_fingerprint)
+            for identity, record in records.items()
+        }
     with writer(output) as root:
         if any(p.name != '.writer.lock' for p in root.iterdir()):
             raise FileExistsError('merge destination must be empty')

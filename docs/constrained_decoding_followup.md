@@ -120,7 +120,7 @@
 
 ## 5. 병합 · 공식 채점 · 보고표 생성 및 해석
 
-세 팀원의 rep 1·2·3이 모두 끝나면 **CPU 런타임**에서 `notebooks/07_Experiment_Analysis.ipynb`([Google Colab에서 바로 열기 (`main` 기준)](https://colab.research.google.com/github/reangma/finQA/blob/main/notebooks/07_Experiment_Analysis.ipynb))를 열어 **Track A와 Track B를 각각 따로** 병합·채점한다.
+세 팀원의 rep 1·2·3이 모두 끝나면 **CPU 런타임**에서 `notebooks/10_Constrained_Analysis.ipynb`([Google Colab에서 바로 열기 (`main` 기준)](https://colab.research.google.com/github/reangma/finQA/blob/main/notebooks/10_Constrained_Analysis.ipynb))를 열어 **Track A와 Track B를 각각 따로** 병합·채점한다. (`07_Experiment_Analysis.ipynb`는 v1 동결 커밋 `3a3e6c7` 전용으로 유지하며, `10` 노트북은 세션별 XGrammar `compile_seconds` 측정값 차이만 정규화해 원본 6개 폴더를 건드리지 않고 병합한다.)
 
 1. **Track A (`json4_all_on`) 병합·채점**
    - `SOURCES`: 3명의 `.../finQA_v2_constrained/json4_all_on/<MEMBER_TAG>` 폴더 3개

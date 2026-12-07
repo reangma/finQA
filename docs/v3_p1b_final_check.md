@@ -54,7 +54,8 @@ v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정�
 
 ## 4. 실행 방법 (Colab T4)
 
-`notebooks/11_V3_P1B_Runner.ipynb`를 연다. 각자 `MEMBER_TAG`와 `SELECTED_REPETITIONS`만 바꾼다.
+`notebooks/11_V3_P1B_Runner.ipynb`를 연다. 각자 `MEMBER_TAG`와 `SELECTED_REPETITIONS`만 바꾸고 **런타임 > 모두 실행**을 누른다.
+기본값(`RUN_DEV_SMOKE = False`, `RUN_ON_TRACK = True`)이면 ON 본 실행만 돈다. `RUN_DEV_SMOKE = True`이면 스모크만 돌고 본 실행 셀은 건너뛴다.
 
 **0단계 (한 명만, 약 10분):** `RUN_DEV_SMOKE = True`로 dev 10문항(답할 수 있는 8 + 정보 부족 2)에 `P1+B`만 돌린다.
 요약 셀이 시스템 오류 0건, 콜백 불일치 0건, `repair_output_failure` 절반 미만이면 "통과"로 판정한다.

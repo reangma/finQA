@@ -47,7 +47,8 @@ v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정�
 - `agents/plan_once.py`, `agents/verification.py`: 상수 대신 세션 한도를 본다(기본값이 같아 다른 조건의 동작은 그대로).
 - `agents/strategies.py`: P1+B 부분 재작성(`b_post_check`, `PostCheckRepair` 등). `M`은 그대로.
 - 테스트: `tests/test_b_post_check.py` 신규. 예전 동작을 검사하던 `test_b_plan_args_repair.py`, `test_b_state_budget.py`는 삭제.
-  CPU 단위 테스트 334개 통과.
+  CPU 단위 테스트 336개 통과.
+- dev 스모크 후 수정(커밋 `9860fa3`): B 수정 프롬프트에 두 가지 응답 형태를 명시하는 안내문 추가. 6절 참고.
 
 ## 4. 실행 방법 (Colab T4)
 
@@ -74,3 +75,32 @@ v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정�
 - **B 효과:** `V3 P1+B − v1 P1` = 사후 검사·수정 1회의 순수 효과.
 - **비용:** 추가 LLM/Tool 호출과 지연은 `repair_cost` 이벤트와 metrics로 따로 집계된다.
 - 발표·보고서에서 v1 표의 P1+B 값은 바꾸지 않는다. V3는 "설계 수정 후 재실험" 행으로 따로 적는다.
+
+## 6. dev 스모크 기록
+
+### 1차 (2026-12-07, 코드 `da9e4fa`, Colab T4, dev 10문항)
+
+| 종료 사유 | 건수 |
+|---|---|
+| `validated_final_answered` | 3 (D001, D008, D032) |
+| `validated_final_insufficient_evidence` | 3 (D003, D005, D031) |
+| `repair_output_failure` | 3 (D002, D004, D006) |
+| `repair_validation_failed` | 1 (D007) |
+
+- 시스템 오류 0, 콜백 불일치 0, 사후 검사 10/10 실행. 노트북 판정은 "통과"였지만 **수정 4건 중 3건이 형식 오류로 끝나** 원래 답까지 잃었다.
+- 원인: 모델이 재계획(`execute_plan`)과 답 고치기를 한 응답에 섞었다. `execute_plan` 옆에 `result`(D004, D006)나
+  `calculation_summary`(D002)를 같이 넣어 엄격 파서가 거절했다(`extra_forbidden`).
+  수정 계약이 두 형태의 합집합이라 기존 프롬프트의 "Top-level fields" 줄이 `(see schema)`로만 나와, 어떤 형태를 고를지 안내가 없었다.
+- D007: 원래 계획이 지원하지 않는 연산자를 썼고, 재계획에서도 같은 문제가 나와 재검사에서 실패했다. 모델 한계로 보고 그대로 둔다.
+- D032(정보 부족 문항)에 10.2로 답했고 검사를 통과했다. v1과 같은 검사 기준의 한계로, 새 문제는 아니다.
+
+### 수정 (코드 `9860fa3`)
+
+- B 수정 프롬프트에만 안내문(`POST_CHECK_REPAIR_GUIDANCE`)을 추가했다. "(1) 재계획: `action/tool/arguments` 세 키만,
+  결과는 다음 호출에서 따로 묻는다" / "(2) 답 고치기: `action/result` 두 키만" 중 정확히 하나를 고르라고 적는다.
+- M의 수정 프롬프트는 한 글자도 바뀌지 않는다(테스트로 확인). 파서도 그대로 엄격하다. 섞인 응답은 여전히 `repair_output_failure`다.
+- 노트북 `11_V3_P1B_Runner.ipynb`의 `COMMIT`을 `9860fa3c4457544ab7fe644390e1d394553f1e81`로 바꿨다.
+
+### 2차
+
+- 같은 10문항을 새 폴더(`MEMBER_TAG`를 바꿔서)로 다시 돌려, `repair_output_failure`가 줄었는지 확인한 뒤 본 실행으로 넘어간다.

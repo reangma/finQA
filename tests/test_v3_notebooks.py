@@ -131,6 +131,17 @@ class V3NotebookAndDesignTests(unittest.TestCase):
         self.assertIn('B의 기여 (M − P1+A)', md)
         self.assertIn('A의 기여 (M − P1+B)', md)
 
+        # Verify correct_map in last code cell uses official scorer 'outcome' codes on real analysis.json.
+        cell_last_src = ''.join(code_cells[-1]['source'])
+        self.assertIn("CORRECT_OUTCOMES = {'correct_tol', 'correct_exact', 'correct_refuse'}", cell_last_src)
+        ns_map = {}
+        start_cm = cell_last_src.index('CORRECT_OUTCOMES =')
+        end_cm = cell_last_src.index("\nc_p1 = correct_map")
+        exec(cell_last_src[start_cm:end_cm], ns_map)
+        p1_map = ns_map['correct_map'](v2_ana, 'P1')
+        self.assertEqual(len(p1_map), 92)
+        self.assertEqual(sum(p1_map.values()), 31)
+
 
 if __name__ == '__main__':
     unittest.main()

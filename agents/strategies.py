@@ -79,6 +79,18 @@ REPAIRED_PLAN_FINAL_NOTICE = ('The corrected plan was executed; its result is in
     'This call permits only a final action. No tool may run. Return the final answer to the original question.')
 
 
+# B only (M's repair prompt is unchanged): the union contract has no top-level fields to list, and the real
+# model merged both shapes into one object (execute_plan + result), which the strict parser rejects.
+POST_CHECK_REPAIR_GUIDANCE = (
+    'Choose exactly ONE of these two shapes and return only that JSON object:\n'
+    '(1) Re-plan, when the calculation itself is wrong: '
+    '{"action":"tool","tool":"execute_plan","arguments":{"plan":{"steps":[...]}}}. '
+    'Only these three top-level keys; do NOT add result, calculation_summary or any other key. '
+    'The host executes the plan, then asks you for the final answer in a separate call.\n'
+    '(2) Corrected final answer, when the plan is right and only the answer value, unit, evidence IDs or status '
+    'is wrong: {"action":"final","result":{...}}. Only these two top-level keys.\n')
+
+
 class ExecutePlanRepair(SchemaModel):
     action: Literal['tool']
     tool: Literal['execute_plan']
@@ -158,7 +170,8 @@ def _repair(state, candidate, report):
     session, work = state['session'], state['work']
     raw = request_repair(session, report, target={'plan': work.plan, 'final_result': candidate.model_dump()},
         response_schema=PostCheckRepair.model_json_schema(), llm_needed=POST_CHECK_LLM_CALLS,
-        tools_needed=POST_CHECK_TOOL_CALLS - 1, response_format='action')
+        tools_needed=POST_CHECK_TOOL_CALLS - 1, response_format='action',
+        guidance=POST_CHECK_REPAIR_GUIDANCE)
     if raw is None:
         return None
     started = session.clock()

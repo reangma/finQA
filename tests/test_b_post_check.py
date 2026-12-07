@@ -158,6 +158,29 @@ class PostCheckRepairTests(unittest.TestCase):
         self.assertEqual(result.result.answer, 100, result.history)
         self.assertEqual((result.metrics.tool_calls, len(engine.inputs)), (7 + POST_CHECK_TOOL_CALLS, 10))
 
+    def test_b_repair_prompt_names_both_shapes_and_m_prompt_is_unchanged(self):
+        from agents.strategies import POST_CHECK_REPAIR_GUIDANCE, run_m
+        from test_strategies import planned as m_planned
+        _, engine = invoke(run_p1_b, [tool('read_evidence', evidence_id='table_20'), final(99, **GOOD), final(100, **GOOD)])
+        b_prompt = engine.inputs[2][-1]['content']
+        self.assertIn('REQUIRED RESPONSE FORMAT\n' + POST_CHECK_REPAIR_GUIDANCE + 'Top-level fields: ', b_prompt)
+        _, m_engine = invoke(run_m, [m_planned(plan(step('a', 'abs', doc(999))), '$'),
+                                     m_planned(plan(step('a', 'abs', doc(100))), '$')])
+        m_prompt = m_engine.inputs[1][-1]['content']
+        self.assertIn('ONE REPAIR ONLY', m_prompt)
+        self.assertNotIn(POST_CHECK_REPAIR_GUIDANCE, m_prompt)
+        self.assertIn('REQUIRED RESPONSE FORMAT\nTop-level fields: ', m_prompt)
+
+    def test_merged_replan_and_result_is_still_rejected(self):
+        # Exact shape seen on the dev smoke (D002/D004/D006): strict parsing is kept; only the prompt changed.
+        bad = tool('execute_plan', plan=plan(step('a', 'divide', const(1), const(0))))
+        merged = json.loads(tool('execute_plan', plan=plan(step('a', 'abs', const(5)))))
+        for extra in (dict(result=dict(status='answered', answer=5)), dict(calculation_summary='abs of 5')):
+            with self.subTest(extra=extra):
+                result, engine = invoke(run_p1_b, [bad, final(5), json.dumps(dict(merged, **extra))])
+                self.assertEqual(result.termination_reason, 'repair_output_failure')
+                self.assertEqual(len(engine.inputs), 3)
+
     def test_repaired_pair_matches_host_record(self):
         good = plan(step('a', 'abs', doc(100)))
         script = [tool('read_evidence', evidence_id='table_20'), final(999, **GOOD),

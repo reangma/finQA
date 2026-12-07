@@ -25,7 +25,7 @@ def _repair_schema(schema):
     return result
 
 
-def _repair_prompt(session, report, target, response_schema):
+def _repair_prompt(session, report, target, response_schema, guidance=None):
     # Both B and M retain the original question, tool evidence and observations in
     # session.messages. provided is updated only after an actual model call.
     schema = _repair_schema(response_schema)
@@ -42,7 +42,7 @@ def _repair_prompt(session, report, target, response_schema):
         'Each item identifies its code, step/operand/evidence location when known, cause and details. '
         'Unverifiable/blocked items are limitations, not permission to guess.\n' + failures + '\n\n'
         'CURRENT TARGET (contains the errors; do not blindly repeat it)\n' + dumps(target) + '\n\n'
-        'REQUIRED RESPONSE FORMAT\n'
+        'REQUIRED RESPONSE FORMAT\n' + (guidance or '') +
         'Top-level fields: ' + fields + '. Required: ' + required + '.\n'
         'Return one JSON object matching the contract below. No tool-action wrapper unless this contract requires it. '
         'Return every step of a corrected plan in order; result operands may reference earlier steps only. '
@@ -62,7 +62,8 @@ def validate(session, *, plan=None, execution=None, final_result=None, direct_op
     return status, report
 
 
-def request_repair(session, report, *, target, response_schema, llm_needed, tools_needed, response_format=None):
+def request_repair(session, report, *, target, response_schema, llm_needed, tools_needed, response_format=None,
+                   guidance=None):
     """Reserve all work needed to validate a repair, including the B final stage."""
     if session.repair_count >= 1:
         session.fail('repair_limit_exhausted')
@@ -73,7 +74,7 @@ def request_repair(session, report, *, target, response_schema, llm_needed, tool
     session.repair_count += 1
     session.repair_tracking = dict(call_index=len(session.accumulator.calls), tool_calls=session.tool_calls,
         tool_latency=session.tool_latency, validation_latency=session.validation_latency, started=session.clock())
-    session.messages.append({'role': 'user', 'content': _repair_prompt(session, report, target, response_schema)})
+    session.messages.append({'role': 'user', 'content': _repair_prompt(session, report, target, response_schema, guidance)})
     before = dict(calls=len(session.accumulator.calls), tools=session.tool_calls, time=session.clock())
     raw = session.call_llm(response_format=response_format, is_repair=True)
     calls = session.accumulator.calls[before['calls']:]

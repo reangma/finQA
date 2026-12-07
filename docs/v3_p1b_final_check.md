@@ -61,7 +61,7 @@ v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정�
 - 3명이 rep 1·2·3을 나눠 맡는다. 트랙 하나당 1인 약 40~60분 예상.
 - `main_experiment=False`, `conditions=['P1+B']`로 돈다(v2 Track B와 같은 방식). 모델 SHA, 시드, 순서, 워밍업, `gc_cuda`, 8/8, 768토큰은 v1과 같다.
 - 결과는 v1/v2와 **다른 Drive 폴더**에 저장한다. 코드 해시가 달라 v1 저장소와 병합되지 않는다(정상).
-- 병합·채점은 `07_Experiment_Analysis.ipynb`로 트랙별로 따로 한다.
+- 병합·채점은 트랙별로 따로 한다. `10_Constrained_Analysis.ipynb`의 `run_merge_and_analysis`와 같은 방식(`expected_total=276`)을 쓴다.
 
 ## 5. 결과를 볼 때
 

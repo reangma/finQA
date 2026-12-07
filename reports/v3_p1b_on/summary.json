@@ -1,0 +1,67 @@
+{
+  "code_commit": "b00147742c6ae0cb5156d992a50b60e341fd0d23",
+  "merged_fingerprint": "6cf339a0e4427b25ca06a60a26ac04dbf7759a757fb7b1563c9edfdf613356c2",
+  "sources": [
+    "/content/drive/MyDrive/finQA_v3_p1b/REP1-20261207T131854Z-1-001/REP1",
+    "/content/drive/MyDrive/finQA_v3_p1b/REP2-20261207T131929Z-1-001/REP2",
+    "/content/drive/MyDrive/finQA_v3_p1b/REP3-20261207T131943Z-1-001/REP3"
+  ],
+  "v3_p1b": {
+    "acc": 22.82608695652174,
+    "false_ref": 13.750000000000002,
+    "unans_acc": 66.66666666666666,
+    "failed_per_rep": 33.0,
+    "latency": 36.43144262646015,
+    "llm_calls": 4.717391304347826,
+    "tool_calls": 4.554347826086956,
+    "repairs_per_rep": 45.0,
+    "in_tok": 17454.293478260868,
+    "out_tok": 349.44565217391306,
+    "vram_gb": 9.7779712,
+    "cb_mismatch": 0,
+    "incomplete": 0
+  },
+  "v2_p1": {
+    "acc": 33.69565217391305,
+    "false_ref": 13.750000000000002,
+    "unans_acc": 66.66666666666666,
+    "failed_per_rep": 0.0,
+    "latency": 27.641219718728276,
+    "llm_calls": 3.858695652173913,
+    "tool_calls": 2.6956521739130435,
+    "repairs_per_rep": 0.0,
+    "in_tok": 11996.880434782608,
+    "out_tok": 269.5,
+    "vram_gb": 9.452912640000001,
+    "cb_mismatch": 0,
+    "incomplete": 0
+  },
+  "diff_vs_v2_p1_pp": -10.869565217391308,
+  "rep_inconsistent_qids": [],
+  "gain_vs_p1": [],
+  "loss_vs_p1": [
+    "E001",
+    "E022",
+    "E024",
+    "E027",
+    "E031",
+    "E047",
+    "E064",
+    "E070",
+    "E076",
+    "E083"
+  ],
+  "post_check_gain": [],
+  "post_check_loss": [
+    "E001",
+    "E022",
+    "E024",
+    "E027",
+    "E031",
+    "E047",
+    "E064",
+    "E070",
+    "E076",
+    "E083"
+  ]
+}

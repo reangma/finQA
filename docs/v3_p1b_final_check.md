@@ -53,6 +53,10 @@ v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정�
 
 `notebooks/11_V3_P1B_Runner.ipynb`를 연다. 각자 `MEMBER_TAG`와 `SELECTED_REPETITIONS`만 바꾼다.
 
+**0단계 (한 명만, 약 10분):** `RUN_DEV_SMOKE = True`로 dev 10문항(답할 수 있는 8 + 정보 부족 2)에 `P1+B`만 돌린다.
+요약 셀이 시스템 오류 0건, 콜백 불일치 0건, `repair_output_failure` 절반 미만이면 "통과"로 판정한다.
+통과하면 모두 `RUN_DEV_SMOKE = False`로 두고 본 실행을 한다. "확인 필요"가 나오면 본 실행 전에 팀에 공유한다.
+
 | 트랙 | 설정 | 건수 | 비교 대상 |
 |---|---|---|---|
 | **OFF (먼저)** | `constrained_decoding=False` | 92 × 3 = 276 | v1 공식 표 |

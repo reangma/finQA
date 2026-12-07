@@ -1,0 +1,2 @@
+# Demo UI dependency only (kept separate from root experiment requirements*.txt).
+gradio>=4.44,<7

@@ -52,15 +52,12 @@ class RepairPromptTests(unittest.TestCase):
     def test_actual_b_and_m_repair_context_retains_original_evidence(self):
         cases=[(run_p1_b,[tool('read_evidence',evidence_id='table_20'),
             tool('execute_plan',plan=plan(step('a','abs',doc(999)))),
-            json.dumps({'plan':plan(step('a','abs',doc(100)))}),final(100,unit='$',evidence_ids=['table_20'])],PlanArgs),
+            final(999,unit='$',evidence_ids=['table_20']),
+            planned(plan(step('a','abs',doc(100))),'$')],PlannedResponse),
             (run_m,[planned(plan(step('a','abs',doc(999))),'$'),planned(plan(step('a','abs',doc(100))),'$')],PlannedResponse),
             (run_m,[direct(999),direct(100)],DirectResponse),
             (run_p1_b,[tool('read_evidence',evidence_id='table_20'),final(99,unit='$',evidence_ids=['table_20']),
-                       final(100,unit='$',evidence_ids=['table_20'])],FinalAction),
-            (run_p1_b,[tool('read_evidence',evidence_id='table_20'),
-                tool('check_inputs',final_result={'status':'answered','answer':99,'unit':'$','evidence_ids':['table_20']}),
-                json.dumps({'final_result':{'status':'answered','answer':100,'unit':'$','evidence_ids':['table_20']}}),
-                final(100,unit='$',evidence_ids=['table_20'])],CheckArgs)]
+                       final(100,unit='$',evidence_ids=['table_20'])],FinalAction)]
         for function,script,cls in cases:
             with self.subTest(contract=cls.__name__):
                 result,engine=invoke(function,script)

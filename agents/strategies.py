@@ -1,4 +1,4 @@
-"""P1+B and M share checks/repair; M reuses the plan-once A graph."""
+"""P1+B and M share post-execution deterministic B checks/repair; M reuses plan-once A."""
 
 from dataclasses import dataclass
 import copy
@@ -6,10 +6,10 @@ import time
 from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 from langsmith import tracing_context
-from .actions import FinalAction, PlanArgs, CheckArgs, PlannedResponse, DirectResponse, parse_action
+from .actions import FinalAction, PlanResponse, PlannedResponse, DirectResponse, parse_action
 from .harness import Session, prepare, finish, memory_for
 from .p1 import build_p1_messages, decide
-from .plan_once import run_plan_once, execute_node, parse_response, tool_call
+from .plan_once import assemble, run_plan_once, execute_node, parse_response, tool_call
 from .verification import validate, validate_work, request_repair, close_repair
 from .output_parser import normalize_output, validate_schema
 from .llm_engine import MAX_TOOL_CALLS
@@ -55,12 +55,19 @@ def run_m(question, engine, *, experiment=True, memory_monitor=None, callbacks=(
 class ReactWork:
     plan: dict | None = None
     execution: object = None
-    final_only: bool = False
 
 
 class BState(TypedDict):
     session: Session
     work: ReactWork
+
+
+FINAL_ONLY_ERROR_CODES = frozenset({
+    'invalid_final_schema',
+    'invalid_final_evidence',
+    'answer_mismatch',
+    'final_unit_mismatch',
+})
 
 
 def remember_calculation(state, plan, execution):
@@ -84,131 +91,155 @@ def final_check(state, candidate):
                     execution=work.execution if use_plan else None, final_result=candidate)
 
 
+def _needs_plan_repair(work, candidate, report):
+    if candidate.status != 'answered' or work.plan is None:
+        return False
+    if work.execution is None or work.execution.status != 'ok':
+        return True
+    return any(
+        issue.get('status') in ('error', 'blocked')
+        and issue.get('code') not in FINAL_ONLY_ERROR_CODES
+        for issue in report.get('issues', ())
+    )
+
+
 def b_decide(state):
     session = state['session']
-    decide(state, force_final=state['work'].final_only or session.tool_calls >= MAX_TOOL_CALLS - 1)
-    if session.result is None or not (session.reason or '').startswith('llm_final_'):
-        return state
-    candidate = session.result
-    session.result = None
-    checked = final_check(state, candidate)
-    if checked is None:
-        return state
-    if checked[0] == 'failed':
-        raw = request_repair(session, checked[1], target={'plan': state['work'].plan, 'final_result': candidate.model_dump()},
-            response_schema=FinalAction.model_json_schema(), llm_needed=1, tools_needed=1,
-            response_format='final_action')
-        if raw is None:
-            return state
-        started = session.clock()
-        action, error = parse_action(raw, record=session.record)
-        session.validation_latency += session.clock()-started
-        if error or not isinstance(action, FinalAction):
-            session.record(dict(event='repair_output_error', error=error, raw_response=raw))
-            session.fail('repair_output_failure')
-            return state
-        candidate = action.result  # The LLM, never Python, replaces its final answer.
-        checked = final_check(state, candidate)
-        if checked is None:
-            return state
-        if checked[0] == 'failed':
-            session.fail('repair_validation_failed')
-            return state
-        close_repair(session)
-    session.result, session.reason = candidate, 'validated_final_' + candidate.status
+    decide(state, force_final=session.tool_calls >= MAX_TOOL_CALLS - 1)
     return state
 
 
 def b_tool(state):
-    session, work = state['session'], state['work']
+    session = state['session']
     action = session.pending
     session.pending = None
-    required = 3 if action.tool == 'execute_plan' else 2  # tool + automatic check + final check
-    if session.tool_calls + required > MAX_TOOL_CALLS:
-        work.final_only = True
-        notice = dict(code='final_validation_budget_reserved', tool=action.tool,
-                      message='Tool not executed. Return a final action using existing evidence; final validation is reserved.')
-        session.record(dict(event='tool_deferred', **notice))
-        session.observe(notice)
+    observation = session.dispatch(action)
+    session.observe(observation)
+    result = observation.get('result')
+    if observation.get('error') or (isinstance(result, dict) and result.get('error')):
         return state
-    output = tool_call(session, action.tool, action.arguments)
-    if output is None:
+    if action.tool == 'execute_plan':
+        remember_calculation(state, action.arguments['plan'], session.last_execution)
+    elif action.tool == 'check_inputs':
+        remember_calculation(state, action.arguments.get('plan'), session.last_checked_execution)
+    return state
+
+
+def verify_b(state):
+    """Post-ReAct single B gate: validate once before output, with at most one repair."""
+    session, work = state['session'], state['work']
+    if session.result is None or not (session.reason or '').startswith('llm_final_'):
         return state
-    if action.tool == 'check_inputs':
-        if not remember_calculation(state, action.arguments.get('plan'), session.last_checked_execution):
-            return state
-        if output['status'] == 'invalid':
-            # A voluntarily requested check must not become an uncounted repair path.
-            raw = request_repair(session, output, target=action.arguments,
-                response_schema=CheckArgs.model_json_schema(), llm_needed=2, tools_needed=2,
-                response_format='check_args')
+    candidate = session.result
+    session.result, session.reason = None, None
+    checked = final_check(state, candidate)
+    if checked is None:
+        return state
+    if checked[0] == 'failed':
+        use_plan = candidate.status == 'answered' and work.plan is not None
+        if _needs_plan_repair(work, candidate, checked[1]):
+            raw = request_repair(
+                session,
+                checked[1],
+                target={'kind': 'plan', 'plan': work.plan, 'unit': candidate.unit},
+                response_schema=PlannedResponse.model_json_schema(),
+                llm_needed=1,
+                tools_needed=2,
+                response_format='planned_response',
+            )
             if raw is None:
                 return state
             started = session.clock()
-            parsed = normalize_output(raw, profile='check_args', validator=lambda p: validate_schema(p, CheckArgs), record=session.record)
-            session.validation_latency += session.clock()-started
+            parsed = normalize_output(
+                raw,
+                profile='plan',
+                validator=lambda p: validate_schema(p, PlanResponse),
+                record=session.record,
+            )
+            session.validation_latency += session.clock() - started
             if parsed.error_code:
-                session.record(dict(event='repair_output_error', code=parsed.error_code, message=parsed.message))
+                session.record(dict(event='repair_output_error', code=parsed.error_code,
+                                    message=parsed.message, raw_response=raw))
                 session.fail('repair_output_failure')
                 return state
-            output = tool_call(session, 'check_inputs', parsed.value.model_dump())
+            repaired = parsed.value.root
+            if not isinstance(repaired, PlannedResponse):
+                session.record(dict(event='repair_output_error', code='repair_execution_kind_changed',
+                                    raw_response=raw))
+                session.fail('repair_execution_kind_changed')
+                return state
+            session.record(dict(event='plan', response=repaired.model_dump(), repair=session.repair_count))
+            repaired_plan = repaired.plan.model_dump()
+            output = tool_call(session, 'execute_plan', {'plan': repaired_plan})
             if output is None:
                 return state
-            if not remember_calculation(state, parsed.value.plan.model_dump() if parsed.value.plan is not None else None,
-                                        session.last_checked_execution):
+            if not remember_calculation(state, repaired_plan, session.last_execution):
                 return state
-            if output['status'] == 'invalid':
+            candidate = assemble(repaired, work.execution)
+            checked = validate(session, plan=work.plan, execution=work.execution, final_result=candidate)
+            if checked is None:
+                return state
+            if checked[0] == 'failed' or candidate.status == 'failed':
                 session.fail('repair_validation_failed')
+                close_repair(session)
+                return state
             close_repair(session)
-        return state
-    if action.tool != 'execute_plan':
-        return state
-    if not remember_calculation(state, action.arguments['plan'], session.last_execution):
-        return state
-    checked = validate(session, plan=work.plan, execution=work.execution)
-    if checked is None or checked[0] != 'failed':
-        return state
-    raw = request_repair(session, checked[1], target={'plan': work.plan},
-        response_schema=PlanArgs.model_json_schema(), llm_needed=2, tools_needed=3,
-        response_format='plan_args')
-    if raw is None:
-        return state
-    started = session.clock()
-    parsed = normalize_output(raw, profile='plan_args', validator=lambda p: validate_schema(p, PlanArgs), record=session.record)
-    session.validation_latency += session.clock()-started
-    if parsed.error_code:
-        session.record(dict(event='repair_output_error', code=parsed.error_code, message=parsed.message))
-        session.fail('repair_output_failure')
-        return state
-    repaired_plan = parsed.value.plan.model_dump()
-    output = tool_call(session, 'execute_plan', {'plan': repaired_plan})
-    if output is None:
-        return state
-    if not remember_calculation(state, repaired_plan, session.last_execution):
-        return state
-    checked = validate(session, plan=work.plan, execution=work.execution)
-    if checked is not None and checked[0] == 'failed':
-        session.fail('repair_validation_failed')
-    close_repair(session)
+        else:
+            raw = request_repair(
+                session,
+                checked[1],
+                target={'plan': work.plan if use_plan else None, 'final_result': candidate.model_dump()},
+                response_schema=FinalAction.model_json_schema(),
+                llm_needed=1,
+                tools_needed=1,
+                response_format='final_action',
+            )
+            if raw is None:
+                return state
+            started = session.clock()
+            action, error = parse_action(raw, record=session.record)
+            session.validation_latency += session.clock() - started
+            if error or not isinstance(action, FinalAction):
+                session.record(dict(event='repair_output_error', error=error, raw_response=raw))
+                session.fail('repair_output_failure')
+                return state
+            candidate = action.result  # The LLM, never Python, replaces its final answer.
+            checked = final_check(state, candidate)
+            if checked is None:
+                return state
+            if checked[0] == 'failed':
+                session.fail('repair_validation_failed')
+                close_repair(session)
+                return state
+            close_repair(session)
+    session.result, session.reason = candidate, 'validated_final_' + candidate.status
     return state
+
+
+def _route_b_decide(state):
+    session = state['session']
+    if session.result is not None:
+        return 'verify' if (session.reason or '').startswith('llm_final_') else END
+    return 'tool' if session.pending is not None else 'decide'
 
 
 def build_b_graph():
     graph = StateGraph(BState)
     graph.add_node('decide', b_decide)
     graph.add_node('tool', b_tool)
+    graph.add_node('verify', verify_b)
     graph.add_edge(START, 'decide')
-    graph.add_conditional_edges('decide', lambda s: END if s['session'].result is not None else
-                               'tool' if s['session'].pending is not None else 'decide')
-    graph.add_conditional_edges('tool', lambda s: END if s['session'].result is not None else 'decide')
+    graph.add_conditional_edges('decide', _route_b_decide,
+                                {'tool': 'tool', 'decide': 'decide', 'verify': 'verify', END: END})
+    graph.add_conditional_edges('tool', lambda s: END if s['session'].result is not None else 'decide',
+                                {'decide': 'decide', END: END})
+    graph.add_edge('verify', END)
     return graph.compile()
 
 
 def run_p1_b(question, engine, *, experiment=True, memory_monitor=None, callbacks=(), clock=time.perf_counter):
     started = clock()
-    messages = build_p1_messages(question)
-    messages[0]['content'] += '\nCalculation executions and final outputs are checked deterministically. There is at most one automatic repair for the entire question; no new search/read is allowed during that repair. Validation also consumes the shared tool budget.'
-    session = prepare(question, engine, messages, clock, callbacks, experiment)
+    session = prepare(question, engine, build_p1_messages(question), clock, callbacks, experiment)
     monitor = memory_for(experiment, memory_monitor)
     monitor.start()
     try:

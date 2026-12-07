@@ -156,29 +156,32 @@ class RecordAndDirectTests(unittest.TestCase):
 
 
 class BTests(unittest.TestCase):
-    def test_normal_calc_and_final_checked_and_reuse_host_record(self):
+    def test_normal_calc_checked_once_before_output_and_reuses_host_record(self):
         with patch('agents.tools.check_inputs.execute_plan', side_effect=AssertionError('automatic check should reuse')):
             result, _ = invoke(run_p1_b, [tool('read_evidence', evidence_id='table_20'),
                 tool('execute_plan', plan=plan(step('a', 'abs', doc(100)))), final(100, unit='$', evidence_ids=['table_20'])])
         self.assertEqual(result.result.answer, 100, result.history)
-        self.assertEqual((result.metrics.llm_calls, result.metrics.tool_calls, result.metrics.repair_count), (3, 4, 0))
+        self.assertEqual((result.metrics.llm_calls, result.metrics.tool_calls, result.metrics.repair_count), (3, 3, 0))
         checks = [e for e in result.history if e['event'] == 'automatic_validation']
-        self.assertEqual([e['status'] for e in checks], ['partial', 'passed'])
+        self.assertEqual([e['status'] for e in checks], ['passed'])
         self.assertTrue(result.callback_counts['matches_engine_and_tools'])
         validation_tools = [e for e in result.history if e.get('tool') == 'check_inputs']
         other_tools = [e for e in result.history if e['event'] == 'tool' and e['tool'] != 'check_inputs']
         self.assertEqual(result.metrics.tool_latency, sum(e['latency'] for e in other_tools))
         self.assertGreaterEqual(result.metrics.validation_latency, sum(e['latency'] for e in validation_tools))
 
-    def test_plan_repair_from_start_and_final_llm_preserved(self):
-        script = [tool('read_evidence', evidence_id='table_20'), tool('execute_plan', plan=plan(step('a', 'abs', doc(999)))),
-                  json.dumps({'plan': plan(step('a', 'abs', doc(100)))}), final(100, unit='$', evidence_ids=['table_20'])]
+    def test_post_react_plan_repair_reexecutes_and_revalidates_once(self):
+        script = [tool('read_evidence', evidence_id='table_20'),
+                  tool('execute_plan', plan=plan(step('a', 'abs', doc(999)))),
+                  final(999, unit='$', evidence_ids=['table_20']),
+                  planned(plan(step('a', 'abs', doc(100))), '$')]
         result, engine = invoke(run_p1_b, script)
         self.assertEqual(result.result.answer, 100, result.history)
-        self.assertEqual((result.metrics.llm_calls, result.metrics.tool_calls, result.metrics.repair_count), (4, 6, 1))
-        repair_prompt = engine.inputs[2][-1]['content']
-        self.assertIn(question().question, str(engine.inputs[2][:-1]))
-        self.assertIn('$100', str(engine.inputs[2][:-1]))
+        self.assertEqual(result.termination_reason, 'validated_final_answered')
+        self.assertEqual((result.metrics.llm_calls, result.metrics.tool_calls, result.metrics.repair_count), (4, 5, 1))
+        repair_prompt = engine.inputs[3][-1]['content']
+        self.assertIn(question().question, str(engine.inputs[3][:-1]))
+        self.assertIn('$100', str(engine.inputs[3][:-1]))
         self.assertIn('Available evidence IDs:', repair_prompt)
         self.assertIn('value_mismatch', repair_prompt)
         costs = next(e for e in result.history if e['event'] == 'repair_cost')
@@ -190,21 +193,34 @@ class BTests(unittest.TestCase):
         self.assertEqual(result.result.answer, 100)
         self.assertEqual((result.metrics.llm_calls, result.metrics.tool_calls, result.metrics.repair_count), (3, 3, 1))
 
-    def test_second_error_after_plan_repair_cannot_use_react_bypass(self):
-        result, engine = invoke(run_p1_b, [tool('execute_plan', plan=plan(step('a', 'divide', const(1), const(0)))),
-            json.dumps({'plan': plan(step('a', 'divide', const(1), const(1)))}),
-            tool('execute_plan', plan=plan(step('b', 'divide', const(2), const(0))))])
-        self.assertEqual(result.result.status, 'failed')
-        self.assertEqual(result.termination_reason, 'repair_limit_exhausted')
-        self.assertEqual((len(engine.inputs), result.metrics.repair_count), (3, 1))
+    def test_react_loop_has_no_mid_loop_auto_check_or_repair(self):
+        result, engine = invoke(run_p1_b, [
+            tool('read_evidence', evidence_id='table_20'),
+            tool('execute_plan', plan=plan(step('a', 'divide', const(1), const(0)))),
+            tool('execute_plan', plan=plan(step('a', 'abs', doc(100)))),
+            final(100, unit='$', evidence_ids=['table_20']),
+        ])
+        self.assertEqual(result.result.status, 'answered')
+        self.assertEqual(result.result.answer, 100)
+        self.assertEqual((len(engine.inputs), result.metrics.tool_calls, result.metrics.repair_count), (4, 4, 0))
+        checks = [e for e in result.history if e['event'] == 'automatic_validation']
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(checks[0]['status'], 'passed')
 
     def test_failed_repair_and_search_in_repair_are_terminal(self):
         bad = tool('execute_plan', plan=plan(step('a', 'divide', const(1), const(0))))
-        for response in (json.dumps({'plan': plan(step('a', 'divide', const(1), const(0)))}), tool('search_evidence', query='new'), 'broken json'):
-            result, engine = invoke(run_p1_b, [bad, response])
+        candidate = final(0)
+        for response, expected_reason in (
+            (planned(plan(step('a', 'divide', const(1), const(0)))), 'repair_validation_failed'),
+            (tool('search_evidence', query='new'), 'repair_output_failure'),
+            ('broken json', 'repair_output_failure'),
+            ('{"kind":"insufficient_evidence"}', 'repair_execution_kind_changed'),
+        ):
+            result, engine = invoke(run_p1_b, [bad, candidate, response])
             self.assertEqual(result.result.status, 'failed')
+            self.assertEqual(result.termination_reason, expected_reason)
             self.assertEqual(result.metrics.repair_count, 1)
-            self.assertEqual(len(engine.inputs), 2)
+            self.assertEqual(len(engine.inputs), 3)
             self.assertFalse(any(e.get('tool') == 'search_evidence' for e in result.history))
 
     def test_partial_and_insufficient_do_not_trigger_repair(self):
@@ -221,25 +237,28 @@ class BTests(unittest.TestCase):
 
     def test_budget_cannot_return_unchecked_final_or_make_ninth_call(self):
         script = [tool('read_evidence', evidence_id='table_20')] * 6 + [
-            tool('execute_plan', plan=plan(step('a', 'abs', doc(100)))), final(100, unit='$')]
+            tool('execute_plan', plan=plan(step('a', 'abs', doc(100)))), final(100, unit='$', evidence_ids=['table_20'])]
         result, engine = invoke(run_p1_b, script)
         self.assertEqual(result.result.status, 'answered')
         self.assertEqual(result.termination_reason, 'validated_final_answered')
-        self.assertEqual((result.metrics.tool_calls, len(engine.inputs)), (7, 8))
-        self.assertFalse(any(e.get('tool') == 'execute_plan' for e in result.history if e['event'] == 'tool'))
-        self.assertEqual([e['tool'] for e in result.history if e['event'] == 'tool'][-1], 'check_inputs')
+        self.assertEqual((result.metrics.tool_calls, len(engine.inputs)), (8, 8))
+        self.assertEqual([e['tool'] for e in result.history if e['event'] == 'tool'][-2:],
+                         ['execute_plan', 'check_inputs'])
         result, engine = invoke(run_p1_b, ['bad json'] * 7 + [final(99, unit='$', evidence_ids=['table_20'])])
         self.assertEqual(result.termination_reason, 'repair_budget_exhausted')
         self.assertEqual((len(engine.inputs), result.metrics.repair_count), (8, 0))
 
-    def test_autonomous_check_error_uses_same_repair_gate(self):
+    def test_autonomous_check_is_observation_only_and_final_gate_repairs_once(self):
         bad_plan = plan(step('a', 'divide', const(1), const(0)))
-        good_plan = plan(step('a', 'divide', const(1), const(1)))
-        response = json.dumps(dict(plan=good_plan))
-        result, _ = invoke(run_p1_b, [tool('check_inputs', plan=bad_plan), response,
-            tool('execute_plan', plan=bad_plan)])
-        self.assertEqual(result.termination_reason, 'repair_limit_exhausted')
-        self.assertEqual(result.metrics.repair_count, 1)
+        good_plan = plan(step('a', 'divide', const(4), const(2)))
+        result, engine = invoke(run_p1_b, [
+            tool('check_inputs', plan=bad_plan),
+            final(0),
+            planned(good_plan),
+        ])
+        self.assertEqual(result.result.status, 'answered')
+        self.assertEqual(result.result.answer, 2)
+        self.assertEqual((len(engine.inputs), result.metrics.repair_count), (3, 1))
 
 
 class MTests(unittest.TestCase):

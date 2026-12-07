@@ -79,7 +79,7 @@ class NumericConsistencyTests(unittest.TestCase):
         p=plan(step('a','add',const(.1),const(.2)))
         result,engine=invoke(run_p1_b,[tool('execute_plan',plan=p),final(.3)])
         self.assertEqual(result.result.answer,.3)
-        self.assertEqual((len(engine.inputs),result.metrics.tool_calls,result.metrics.repair_count),(2,3,0))
+        self.assertEqual((len(engine.inputs),result.metrics.tool_calls,result.metrics.repair_count),(2,2,0))
         execution=next(e for e in result.history if e.get('tool')=='execute_plan')
         self.assertEqual(execution['output']['result'],.1+.2)
         self.assertTrue(result.callback_counts['matches_engine_and_tools'])
@@ -88,7 +88,7 @@ class NumericConsistencyTests(unittest.TestCase):
         p=plan(step('a','add',const(.1),const(.2)))
         result,engine=invoke(run_p1_b,[tool('execute_plan',plan=p),final(.31),final(.3)])
         self.assertEqual(result.result.answer,.3)
-        self.assertEqual((len(engine.inputs),result.metrics.tool_calls,result.metrics.repair_count),(3,4,1))
+        self.assertEqual((len(engine.inputs),result.metrics.tool_calls,result.metrics.repair_count),(3,3,1))
 
     def test_m_uses_common_validator_without_rounding_or_extra_call(self):
         p=plan(step('a','add',const(.1),const(.2)))

@@ -3,8 +3,9 @@
 v1 공식 본실험(D12, `exp-freeze-v1`)과 v2 제약 디코딩 후속 실험은 **그대로 둔다.**
 V3는 `P1+B` 한 조건만 새 코드로 다시 돌려, 기존 표 옆에 별도 행으로 보고한다.
 다른 조건(`P0`, `P1`, `P1+A`, `M`)은 v1(제약 디코딩 OFF) 또는 v2(ON) 결과를 재사용한다.
+**2026-12-07 팀 결정: ON 트랙만 돌리고, v2 Track A와 합쳐 최종 발표 표로 쓴다(7절).**
 
-- 상태: **코드 준비됨, 팀 확인과 Colab 실행 대기** ([논의 사항 Q13](./discussions.md))
+- 상태: **dev 스모크 3회 완료(코드 `b001477`), ON 본 실행 대기** ([논의 사항 Q13](./discussions.md))
 - 브랜치: `exp/v3-p1b-final-check` (PR 없음)
 - 실행 노트북: `notebooks/11_V3_P1B_Runner.ipynb`
 
@@ -61,19 +62,20 @@ v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정�
 
 | 트랙 | 설정 | 건수 | 비교 대상 |
 |---|---|---|---|
-| **OFF (먼저)** | `constrained_decoding=False` | 92 × 3 = 276 | v1 공식 표 |
-| ON (선택) | `constrained_decoding=True`, `constrained_repair=True` | 92 × 3 = 276 | v2 Track A |
+| **ON (최종 발표용)** | `constrained_decoding=True`, `constrained_repair=True` | 92 × 3 = 276 | v2 Track A |
+| OFF (사용 안 함, 12/07 팀 결정) | `constrained_decoding=False` | 92 × 3 = 276 | v1 공식 표 |
 
-- 3명이 rep 1·2·3을 나눠 맡는다. 트랙 하나당 1인 약 40~60분 예상.
+- 3명이 rep 1·2·3을 나눠 맡는다. 1인 약 40~60분 예상.
+- 노트북 기본값: `RUN_OFF_TRACK = False`, `RUN_ON_TRACK = True`. `RUN_ON_TRACK`이 켜져 있으면 dev 스모크도 ON으로 돈다.
 - `main_experiment=False`, `conditions=['P1+B']`로 돈다(v2 Track B와 같은 방식). 모델 SHA, 시드, 순서, 워밍업, `gc_cuda`, 8/8, 768토큰은 v1과 같다.
 - 결과는 v1/v2와 **다른 Drive 폴더**에 저장한다. 코드 해시가 달라 v1 저장소와 병합되지 않는다(정상).
-- 병합·채점은 트랙별로 따로 한다. `10_Constrained_Analysis.ipynb`의 `run_merge_and_analysis`와 같은 방식(`expected_total=276`)을 쓴다.
+- 병합·채점은 V3 ON 저장소만 따로 한다. `10_Constrained_Analysis.ipynb`의 `run_merge_and_analysis`와 같은 방식(`expected_total=276`)을 쓴다.
 
 ## 5. 결과를 볼 때
 
-- **기본 확인:** V3 OFF의 "검사 전 답"(첫 `automatic_validation` 직전의 최종 답)이 v1 `P1` 답과 거의 같아야 한다.
+- **기본 확인:** V3 ON의 "검사 전 답"(첫 `automatic_validation` 직전의 최종 답)이 v2 Track A `P1` 답과 거의 같아야 한다.
   greedy라 원칙적으로 같지만, GPU 비결정성 때문에 일부 다를 수 있다.
-- **B 효과:** `V3 P1+B − v1 P1` = 사후 검사·수정 1회의 순수 효과.
+- **B 효과:** `V3 ON P1+B − v2 Track A P1` = 사후 검사·수정 1회의 순수 효과.
 - **비용:** 추가 LLM/Tool 호출과 지연은 `repair_cost` 이벤트와 metrics로 따로 집계된다.
 - 발표·보고서에서 v1 표의 P1+B 값은 바꾸지 않는다. V3는 "설계 수정 후 재실험" 행으로 따로 적는다.
 
@@ -136,10 +138,22 @@ v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정�
 - 종료 사유가 2차와 똑같았다(answered 3, insufficient 3, `repair_output_failure` 1, `repair_validation_failed` 3).
 - D004, D006은 반올림 금지 안내를 받고도 다시 75.34, 65.59로 답했다. 원래 검사와 재검사 모두 `answer_mismatch`였다.
   즉 이 모델은 안내 한 줄로는 % 답의 반올림 습관을 고치지 않는다.
-- 정한 대로 더 손대지 않고 이 코드(`b001477`)로 OFF 본 실행을 한다.
+- 정한 대로 더 손대지 않는다. 본 실행은 이 코드(`b001477`)로 한다. 트랙은 7절 결정에 따라 ON.
 
 ### 본 실행 전에 알고 갈 것
 
 - 검사에 걸린 % 문항은 수정에 실패하면 답이 None이 된다. P1이었다면 반올림된 원래 답(채점상 정답일 수 있음)을 냈을 것이다.
   그래서 **V3 P1+B가 P1보다 낮게 나올 수 있다.** 이것은 "v1과 같은 엄격한 검사 기준에서는 사후 검사가 맞는 답도 잃는다"는 결과로 보고한다.
 - 분석할 때 손실 문항을 따로 센다. 검사 전 답이 채점상 정답인데 최종이 None인 경우가 손실이고, 그중 원인이 `answer_mismatch`(반올림)인 것을 따로 본다.
+
+## 7. 최종 발표 결정 (2026-12-07, 팀 결정)
+
+- **OFF 트랙은 돌리지 않는다.** V3 `P1+B`는 ON 트랙(제약 디코딩, v2 Track A와 같은 조건)으로만 돌린다. 코드는 `b001477`.
+  - ON이면 dev 스모크 D002 같은 JSON 오타(`json_parse_failure`)는 제약 디코딩으로 막힌다.
+  - 반올림(`answer_mismatch`) 문제는 ON에서도 남을 수 있다(6절 "본 실행 전에 알고 갈 것").
+- **최종 발표 표:** v1 `P0` + v2 Track A `P1`·`P1+A`·`M` + V3 ON `P1+B`.
+  - v2 Track A 값(정확도): `P1` 33.7%, `P1+A` 32.6%, `M` 30.4%, `P0` 16.3%(v1) — [constrained_followup README](../reports/constrained_followup/README.md).
+  - 코드 커밋이 달라 `merge`로 한 저장소에 합칠 수 없다. 각각 병합·채점한 뒤 표만 합친다(합친 분석 노트북은 3 rep이 끝난 뒤 만든다).
+- **발표에서 말할 것:** v1/v2 `P1+B`는 설계 결함(검사가 ReAct 예산을 같이 쓰고 프롬프트가 P1과 달랐음)이 있었고 실패했다는 것만 짧게 말한다.
+  v1/v2 `P1+B` 숫자는 표에 따로 넣지 않는다. 이어서 V3 재설계(최종 답 사후 검사 1회 + M 방식 수정, 별도 예산)와 그 결과를 보여 준다.
+- **실행 순서:** (선택) 한 명이 ON dev 스모크 1회(스모크 셀까지만) → 3명이 rep 1·2·3 ON 본 실행 → 합친 분석.

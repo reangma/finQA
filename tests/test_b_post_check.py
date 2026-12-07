@@ -171,6 +171,23 @@ class PostCheckRepairTests(unittest.TestCase):
         self.assertNotIn(POST_CHECK_REPAIR_GUIDANCE, m_prompt)
         self.assertIn('REQUIRED RESPONSE FORMAT\nTop-level fields: ', m_prompt)
 
+    def test_rounded_percentage_fails_and_unrounded_repair_passes(self):
+        # Dev smoke round 2 (D004/D006): ratio result, rounded % answer -> answer_mismatch.
+        from agents.strategies import NO_ROUNDING_RULE
+        ratio = plan(step('a', 'divide', const(2), const(3)))
+        for repair in (final((2 / 3) * 100, unit='%'),
+                       tool('execute_plan', plan=ratio)):
+            with self.subTest(repair=repair):
+                script = [tool('execute_plan', plan=ratio), final(66.67, unit='%'), repair]
+                if 'execute_plan' in repair:
+                    script.append(final((2 / 3) * 100, unit='%'))
+                result, engine = invoke(run_p1_b, script)
+                self.assertEqual(result.termination_reason, 'validated_final_answered', result.history)
+                self.assertEqual([c['status'] for c in checks(result)][0], 'failed')
+                self.assertIn('answer_mismatch', json.dumps(checks(result)[0]['report']))
+                self.assertIn(NO_ROUNDING_RULE, engine.inputs[2][-1]['content'])
+                self.assertIn(NO_ROUNDING_RULE, REPAIRED_PLAN_FINAL_NOTICE)
+
     def test_merged_replan_and_result_is_still_rejected(self):
         # Exact shape seen on the dev smoke (D002/D004/D006): strict parsing is kept; only the prompt changed.
         bad = tool('execute_plan', plan=plan(step('a', 'divide', const(1), const(0))))

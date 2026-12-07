@@ -75,8 +75,16 @@ class BState(TypedDict):
 POST_CHECK_LLM_CALLS = 2
 POST_CHECK_TOOL_CALLS = 3
 
+# Dev smoke round 2: the model kept answering 75.34 for a 0.7534246575342466 result, so the exact-match
+# check failed again after a correct re-plan. M never hits this (Python copies its result), so B is told once.
+# Scoring tolerates unrounded answers (1% relative, percent conversion), so this cannot cost accuracy.
+NO_ROUNDING_RULE = ('Copy the last executed result exactly as the answer, without rounding. Only if that result is a '
+    'ratio (e.g. 0.7534246575342466) and the question asks for a percentage, answer the result x 100 '
+    '(75.34246575342466) with unit "%", still without rounding.')
+
 REPAIRED_PLAN_FINAL_NOTICE = ('The corrected plan was executed; its result is in the previous observation. '
-    'This call permits only a final action. No tool may run. Return the final answer to the original question.')
+    'This call permits only a final action. No tool may run. Return the final answer to the original question. '
+    + NO_ROUNDING_RULE)
 
 
 # B only (M's repair prompt is unchanged): the union contract has no top-level fields to list, and the real
@@ -88,7 +96,8 @@ POST_CHECK_REPAIR_GUIDANCE = (
     'Only these three top-level keys; do NOT add result, calculation_summary or any other key. '
     'The host executes the plan, then asks you for the final answer in a separate call.\n'
     '(2) Corrected final answer, when the plan is right and only the answer value, unit, evidence IDs or status '
-    'is wrong: {"action":"final","result":{...}}. Only these two top-level keys.\n')
+    'is wrong: {"action":"final","result":{...}}. Only these two top-level keys.\n'
+    'For either shape: ' + NO_ROUNDING_RULE + '\n')
 
 
 class ExecutePlanRepair(SchemaModel):

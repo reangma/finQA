@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from demo.formatters import (
     render_benchmark_dashboard,
@@ -165,6 +168,23 @@ class TestDemoMockExecutionAndFormatters(unittest.TestCase):
 
         blocks = create_demo(self.runtime, self.store)
         self.assertIsNotNone(blocks)
+
+    def test_local_model_dir_missing_config_raises(self):
+        from demo.runner import _load_model_from_local_dir
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(FileNotFoundError):
+                _load_model_from_local_dir(Path(td))
+
+    def test_colab_notebook_drive_cache_config(self):
+        nb_path = REPO_ROOT / "notebooks" / "11_Interactive_Demo.ipynb"
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        cell1 = "".join(nb["cells"][1]["source"])
+        cell2 = "".join(nb["cells"][2]["source"])
+        self.assertIn("BRANCH = 'demo/interactive-ui'", cell1)
+        self.assertIn("drive.mount('/content/drive')", cell1)
+        self.assertIn("model_path=model_path", cell2)
+        self.assertIn("snapshot_download", cell2)
 
 
 if __name__ == "__main__":

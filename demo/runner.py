@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import json
+from pathlib import Path
 import re
 import subprocess
 import threading
@@ -86,6 +87,41 @@ def _clear_cuda_cache() -> None:
         pass
 
 
+def _load_model_from_local_dir(model_dir: str | Path, *, revision: str | None = FROZEN_MODEL_REVISION):
+    """Load 4-bit nf4 Qwen2.5-7B-Instruct from a symlink-free local/Drive directory.
+
+    Uses the exact same BitsAndBytesConfig and dtype as agents/model_loader.py
+    without modifying the frozen experiment loader.
+    """
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+    path = Path(model_dir)
+    if not (path / "config.json").is_file():
+        raise FileNotFoundError(
+            f"로컬/드라이브 모델 폴더에 config.json이 없습니다: {path}"
+        )
+    quant_config = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_compute_dtype=torch.float16,
+        bnb_4bit_use_double_quant=True,
+    )
+    tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True)
+    model = AutoModelForCausalLM.from_pretrained(
+        str(path),
+        quantization_config=quant_config,
+        device_map="auto",
+        dtype=torch.float16,
+        local_files_only=True,
+    )
+    if revision:
+        tokenizer._finqa_resolved_revision = revision
+        model._finqa_resolved_revision = revision
+    model.eval()
+    return tokenizer, model
+
+
 class DemoRuntime:
     """Loads Qwen2.5-7B-Instruct (4-bit) ONCE and shares weights for XGrammar ON/OFF."""
 
@@ -96,11 +132,13 @@ class DemoRuntime:
         *,
         revision: str | None = FROZEN_MODEL_REVISION,
         local_files_only: bool = False,
+        model_path: str | Path | None = None,
         enable_xgrammar: bool = True,
         warmup: bool = True,
     ):
         self.revision = revision
         self.local_files_only = local_files_only
+        self.model_path = str(model_path) if model_path is not None else None
         self.gpu_name = _detect_gpu_name()
         self.xgrammar_available = False
         self.xgrammar_error: str | None = None
@@ -108,9 +146,14 @@ class DemoRuntime:
         self._lock = threading.Lock()
 
         t0 = time.perf_counter()
-        self.tokenizer, self.model = load_model(
-            revision=revision, local_files_only=local_files_only
-        )
+        if self.model_path is not None:
+            self.tokenizer, self.model = _load_model_from_local_dir(
+                self.model_path, revision=revision
+            )
+        else:
+            self.tokenizer, self.model = load_model(
+                revision=revision, local_files_only=local_files_only
+            )
         self.load_seconds = time.perf_counter() - t0
 
         self.engine_off = QwenEngine(
@@ -140,6 +183,7 @@ class DemoRuntime:
         return {
             "mode": "real",
             "model_id": MODEL_ID,
+            "model_source": self.model_path or "huggingface_hub",
             "revision": self.revision or "default",
             "gpu": self.gpu_name,
             "xgrammar_available": self.xgrammar_available,

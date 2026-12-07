@@ -411,6 +411,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1", help="바인딩 호스트 (기본 127.0.0.1)")
     parser.add_argument("--port", type=int, default=7860, help="포트 번호 (기본 7860)")
     parser.add_argument("--revision", default=FROZEN_MODEL_REVISION, help="Hugging Face 모델 리비전 SHA")
+    parser.add_argument("--model-path", default=None, help="사전 저장된 로컬/Google Drive 모델 폴더 경로")
     parser.add_argument("--local-files-only", action="store_true", help="캐시된 로컬 모델만 사용")
     parser.add_argument("--no-xgrammar", action="store_true", help="XGrammar 제약 디코딩 비활성화")
     parser.add_argument("--no-warmup", action="store_true", help="모델 로드 후 워밍업 호출 생략")
@@ -422,6 +423,7 @@ def main(argv: list[str] | None = None) -> None:
         runtime = DemoRuntime(
             revision=args.revision,
             local_files_only=args.local_files_only,
+            model_path=args.model_path,
             enable_xgrammar=not args.no_xgrammar,
             warmup=not args.no_warmup,
         )

@@ -42,17 +42,33 @@ TYPE_KO = {
 }
 
 RAW_CSS = """
+/* High-contrast rules immune to Gradio Dark/Light .prose overrides */
 .finqa-wrap {
   font-family: 'Pretendard', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  color: #0f172a;
-  line-height: 1.5;
+  color: #0f172a !important;
+  line-height: 1.55;
+  color-scheme: light;
 }
+.finqa-wrap :where(p, div, li, summary, strong, b, h2, h3, td, th):where(:not([style*="color"]):not(.finqa-code):not(.finqa-eid):not(.finqa-badge):not(.finqa-pill)) {
+  color: #0f172a !important;
+}
+.finqa-wrap code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  color: #0f172a !important;
+  background: #e2e8f0 !important;
+  border: 1px solid #cbd5e1 !important;
+  padding: 1px 6px !important;
+  border-radius: 5px !important;
+  font-size: 0.9em !important;
+  font-weight: 700 !important;
+}
+
 .finqa-hero {
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #312e81 100%);
-  color: #f8fafc;
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #312e81 100%) !important;
+  color: #f8fafc !important;
   padding: 20px 24px;
   border-radius: 14px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
   margin-bottom: 12px;
 }
 .finqa-hero h1 {
@@ -60,12 +76,15 @@ RAW_CSS = """
   font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: #ffffff;
+  color: #ffffff !important;
 }
 .finqa-hero p {
   margin: 0 0 12px 0;
   font-size: 14px;
-  color: #cbd5e1;
+  color: #e2e8f0 !important;
+}
+.finqa-hero strong {
+  color: #ffffff !important;
 }
 .finqa-pill-row {
   display: flex;
@@ -77,42 +96,56 @@ RAW_CSS = """
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #f1f5f9;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
 }
-.finqa-pill-ok { background: rgba(16, 185, 129, 0.22); border-color: rgba(52, 211, 153, 0.45); color: #d1fae5; }
-.finqa-pill-warn { background: rgba(245, 158, 11, 0.24); border-color: rgba(251, 191, 36, 0.5); color: #fef3c7; }
+.finqa-pill-ok { background: rgba(16, 185, 129, 0.25) !important; border-color: rgba(52, 211, 153, 0.55) !important; color: #d1fae5 !important; }
+.finqa-pill-warn { background: rgba(245, 158, 11, 0.28) !important; border-color: rgba(251, 191, 36, 0.6) !important; color: #fef3c7 !important; }
 
 .finqa-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
   border-radius: 12px;
   padding: 16px 18px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
   margin-bottom: 12px;
+  color: #0f172a !important;
+}
+.finqa-empty-card {
+  text-align: center;
+  padding: 28px;
+  color: #334155 !important;
+  font-size: 14.5px;
+}
+.finqa-empty-card strong {
+  color: #0f172a !important;
 }
 .finqa-preset-callout {
-  background: linear-gradient(90deg, #eef2ff 0%, #f5f3ff 100%);
-  border-left: 4px solid #4f46e5;
+  background: linear-gradient(90deg, #eef2ff 0%, #f5f3ff 100%) !important;
+  border-left: 4px solid #4f46e5 !important;
   border-radius: 8px;
-  padding: 11px 14px;
+  padding: 12px 14px;
   margin-bottom: 12px;
   font-size: 13.5px;
 }
 .finqa-preset-callout .callout-title {
-  font-weight: 700;
-  color: #312e81;
-  margin-bottom: 4px;
+  font-weight: 800;
+  color: #1e1b4b !important;
+  margin-bottom: 5px;
+}
+.finqa-preset-callout .callout-body {
+  color: #1e293b !important;
+  font-weight: 500;
 }
 .finqa-preset-callout .callout-note {
   margin-top: 6px;
   font-size: 12.5px;
-  color: #4338ca;
-  font-weight: 600;
+  color: #3730a3 !important;
+  font-weight: 700;
 }
 .finqa-q-head {
   display: flex;
@@ -129,9 +162,9 @@ RAW_CSS = """
   font-weight: 700;
 }
 .finqa-q-text {
-  font-size: 17px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: 17.5px;
+  font-weight: 800;
+  color: #0f172a !important;
   margin: 4px 0 12px 0;
 }
 .finqa-table-scroll {
@@ -141,73 +174,113 @@ RAW_CSS = """
 .finqa-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 13.5px;
+  background: #ffffff !important;
 }
 .finqa-table th, .finqa-table td {
-  border: 1px solid #e2e8f0;
-  padding: 6px 10px;
+  border: 1px solid #cbd5e1 !important;
+  padding: 7px 10px;
   text-align: left;
-  white-space: nowrap;
+  color: #0f172a !important;
+  background: #ffffff !important;
 }
-.finqa-table tr.hdr-row {
-  background: #f1f5f9;
-  font-weight: 700;
-  color: #1e293b;
+.finqa-table tr.hdr-row th, .finqa-table tr.hdr-row td {
+  background: #e2e8f0 !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
 }
-.finqa-table tr:nth-child(even):not(.hdr-row) {
-  background: #f8fafc;
+.finqa-table tr:nth-child(even):not(.hdr-row) td {
+  background: #f8fafc !important;
+}
+.finqa-table tr.row-pa td {
+  background: #ecfdf5 !important;
+}
+.finqa-table tr.row-m td {
+  background: #f5f3ff !important;
 }
 .finqa-eid {
   display: inline-block;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 5px;
-  background: #e2e8f0;
-  color: #334155;
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1;
+  white-space: nowrap;
+}
+.finqa-eid.qid-pill {
+  font-size: 12.5px;
+  background: #0f172a !important;
+  color: #ffffff !important;
+  border-color: #0f172a !important;
 }
 .finqa-details {
-  border: 1px solid #e2e8f0;
+  border: 1px solid #cbd5e1 !important;
   border-radius: 8px;
   padding: 8px 12px;
-  background: #f8fafc;
+  background: #f8fafc !important;
   margin-top: 8px;
   font-size: 13px;
 }
 .finqa-details summary {
   cursor: pointer;
   font-weight: 700;
-  color: #334155;
+  color: #0f172a !important;
 }
 .finqa-text-list {
   margin-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 .finqa-text-item {
-  font-size: 12.5px;
-  color: #334155;
+  font-size: 13px;
+  color: #1e293b !important;
 }
 .finqa-gold-box {
   margin-top: 10px;
-  padding: 10px 12px;
+  padding: 11px 14px;
   border-radius: 8px;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  background: #ecfdf5 !important;
+  border: 1px solid #6ee7b7 !important;
   font-size: 13px;
-  color: #14532d;
+  color: #064e3b !important;
+}
+.finqa-gold-box strong {
+  color: #064e3b !important;
+}
+.finqa-gold-box code {
+  background: #d1fae5 !important;
+  color: #064e3b !important;
+  border-color: #6ee7b7 !important;
+}
+.finqa-gold-box.unans {
+  background: #fffbeb !important;
+  border-color: #fcd34d !important;
+  color: #78350f !important;
+}
+.finqa-gold-box.unans strong {
+  color: #78350f !important;
+}
+.finqa-gold-box.unans code {
+  background: #fef3c7 !important;
+  color: #78350f !important;
+  border-color: #fcd34d !important;
 }
 .finqa-progress {
   padding: 10px 14px;
   border-radius: 10px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e40af;
+  background: #eff6ff !important;
+  border: 1px solid #93c5fd !important;
+  color: #1e3a8a !important;
   font-weight: 700;
   font-size: 14px;
   margin-bottom: 12px;
+}
+.finqa-progress strong {
+  color: #1e3a8a !important;
 }
 .finqa-grid {
   display: grid;
@@ -216,12 +289,12 @@ RAW_CSS = """
   margin-bottom: 14px;
 }
 .finqa-cond-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
   border-top: 4px solid #334155;
   border-radius: 12px;
   padding: 14px 16px;
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -237,25 +310,25 @@ RAW_CSS = """
   font-weight: 800;
 }
 .finqa-cond-desc {
-  font-size: 11.5px;
-  color: #64748b;
+  font-size: 12px;
+  color: #475569 !important;
 }
 .finqa-answer-box {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
   border-radius: 9px;
   padding: 10px 12px;
 }
 .finqa-answer-label {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
-  color: #64748b;
+  color: #475569 !important;
   text-transform: uppercase;
 }
 .finqa-answer-val {
   font-size: 20px;
   font-weight: 800;
-  color: #0f172a;
+  color: #0f172a !important;
   word-break: break-word;
 }
 .finqa-delta-row {
@@ -268,14 +341,14 @@ RAW_CSS = """
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 6px;
-  background: #ecfdf5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
+  background: #ecfdf5 !important;
+  color: #065f46 !important;
+  border: 1px solid #6ee7b7 !important;
 }
 .finqa-delta-chip.slower {
-  background: #fffbeb;
-  color: #92400e;
-  border-color: #fde68a;
+  background: #fffbeb !important;
+  color: #92400e !important;
+  border-color: #fcd34d !important;
 }
 .finqa-kpi-grid {
   display: grid;
@@ -283,18 +356,19 @@ RAW_CSS = """
   gap: 6px;
 }
 .finqa-kpi {
-  background: #f8fafc;
+  background: #f1f5f9 !important;
   border-radius: 7px;
   padding: 6px 8px;
 }
 .finqa-kpi-k {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 11.5px;
+  color: #475569 !important;
+  font-weight: 600;
 }
 .finqa-kpi-v {
   font-size: 14px;
   font-weight: 800;
-  color: #0f172a;
+  color: #0f172a !important;
 }
 .finqa-chart-grid {
   display: grid;
@@ -303,15 +377,15 @@ RAW_CSS = """
   margin-bottom: 14px;
 }
 .finqa-chart-box {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
   border-radius: 12px;
   padding: 14px 16px;
 }
 .finqa-chart-title {
   font-size: 13.5px;
   font-weight: 800;
-  color: #1e293b;
+  color: #0f172a !important;
   margin-bottom: 10px;
 }
 .finqa-bar-row {
@@ -323,7 +397,7 @@ RAW_CSS = """
   font-size: 12.5px;
 }
 .finqa-bar-track {
-  background: #f1f5f9;
+  background: #e2e8f0 !important;
   border-radius: 999px;
   height: 14px;
   overflow: hidden;
@@ -334,9 +408,9 @@ RAW_CSS = """
   min-width: 4px;
 }
 .finqa-trace-panel {
-  border: 1px solid #e2e8f0;
+  border: 1px solid #cbd5e1 !important;
   border-radius: 12px;
-  background: #ffffff;
+  background: #ffffff !important;
   margin-bottom: 12px;
   overflow: hidden;
 }
@@ -345,28 +419,30 @@ RAW_CSS = """
   padding: 12px 16px;
   font-weight: 800;
   font-size: 14.5px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
+  background: #f1f5f9 !important;
+  border-bottom: 1px solid #cbd5e1;
 }
 .finqa-timeline {
   padding: 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  background: #ffffff !important;
 }
 .finqa-step {
-  border-left: 3px solid #cbd5e1;
+  border-left: 3px solid #94a3b8;
   padding: 8px 12px;
   border-radius: 0 8px 8px 0;
-  background: #f8fafc;
+  background: #f8fafc !important;
   font-size: 13px;
+  color: #0f172a !important;
 }
-.finqa-step.llm { border-left-color: #2563eb; background: #eff6ff; }
-.finqa-step.tool { border-left-color: #059669; background: #ecfdf5; }
-.finqa-step.check-ok { border-left-color: #16a34a; background: #f0fdf4; }
-.finqa-step.check-fail { border-left-color: #dc2626; background: #fef2f2; }
-.finqa-step.repair { border-left-color: #d97706; background: #fffbeb; }
-.finqa-step.error { border-left-color: #dc2626; background: #fef2f2; }
+.finqa-step.llm { border-left-color: #2563eb; background: #eff6ff !important; }
+.finqa-step.tool { border-left-color: #059669; background: #ecfdf5 !important; }
+.finqa-step.check-ok { border-left-color: #16a34a; background: #f0fdf4 !important; }
+.finqa-step.check-fail { border-left-color: #dc2626; background: #fef2f2 !important; }
+.finqa-step.repair { border-left-color: #d97706; background: #fffbeb !important; }
+.finqa-step.error { border-left-color: #dc2626; background: #fef2f2 !important; }
 .finqa-step-head {
   display: flex;
   justify-content: space-between;
@@ -374,23 +450,25 @@ RAW_CSS = """
   gap: 8px;
   font-weight: 700;
   margin-bottom: 4px;
+  color: #0f172a !important;
 }
 .finqa-math-row {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-  background: #ffffff;
-  border: 1px solid #d1fae5;
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #a7f3d0 !important;
   border-radius: 6px;
   padding: 5px 8px;
   margin-top: 4px;
 }
 .finqa-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
-  background: #0f172a;
-  color: #e2e8f0;
+  background: #0f172a !important;
+  color: #f1f5f9 !important;
   padding: 8px 10px;
   border-radius: 7px;
   margin-top: 6px;
@@ -404,14 +482,14 @@ RAW_CSS = """
   margin-bottom: 14px;
 }
 .finqa-dash-kpi {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
   border-radius: 11px;
   padding: 12px 14px;
 }
-.finqa-dash-kpi .k { font-size: 12px; color: #64748b; font-weight: 600; }
-.finqa-dash-kpi .v { font-size: 22px; font-weight: 800; color: #1e293b; margin: 2px 0; }
-.finqa-dash-kpi .s { font-size: 11.5px; color: #059669; font-weight: 600; }
+.finqa-dash-kpi .k { font-size: 12px; color: #475569 !important; font-weight: 700; }
+.finqa-dash-kpi .v { font-size: 22px; font-weight: 800; color: #0f172a !important; margin: 2px 0; }
+.finqa-dash-kpi .s { font-size: 11.5px; color: #047857 !important; font-weight: 700; }
 """
 CUSTOM_CSS = f"<style>\n{RAW_CSS}\n</style>"
 
@@ -484,7 +562,7 @@ def render_question_preview(
         callout_html = f"""
         <div class="finqa-preset-callout">
           <div class="callout-title">🎯 {_esc(preset.badge)} — 시연 포인트</div>
-          <div>{_esc(preset.summary)}</div>
+          <div class="callout-body">{_esc(preset.summary)}</div>
           <div class="callout-note">📊 공식 실험 참고: {_esc(preset.v1_vs_v2_note)}</div>
         </div>
         """
@@ -528,7 +606,7 @@ def render_question_preview(
         if gold["type"] == "unanswerable":
             removed = ", ".join(gold.get("removed_evidence") or [])
             gold_html = f"""
-            <div class="finqa-gold-box" style="background:#fffbeb;border-color:#fde68a;color:#92400e;">
+            <div class="finqa-gold-box unans">
               <strong>🔒 공식 정답 (정보 부족 문항):</strong> <code>insufficient_evidence</code> (답 보류가 정답)
               &nbsp;|&nbsp; <strong>삭제된 근거:</strong> <code>{_esc(removed or 'N/A')}</code>
             </div>
@@ -552,9 +630,9 @@ def render_question_preview(
       <div class="finqa-card">
         {callout_html}
         <div class="finqa-q-head">
-          <span class="finqa-eid" style="font-size:12.5px;background:#0f172a;color:#fff;">{_esc(question.qid)}</span>
+          <span class="finqa-eid qid-pill">{_esc(question.qid)}</span>
           <span class="finqa-badge" style="color:{t_fg};background:{t_bg};">{_esc(t_label)}</span>
-          <span style="font-size:12px;color:#64748b;">표 {len(question.table)}행 · 본문 {len(question.text)}문장</span>
+          <span style="font-size:12.5px;color:#475569;font-weight:600;">표 {len(question.table)}행 · 본문 {len(question.text)}문장</span>
         </div>
         <div class="finqa-q-text">Q. {_esc(question.question)}</div>
         {table_html}
@@ -584,7 +662,7 @@ def render_summary_cards(
     if not records and not running_condition:
         return """
         <div class="finqa-wrap">
-          <div class="finqa-card" style="text-align:center;color:#64748b;padding:28px;">
+          <div class="finqa-card finqa-empty-card">
             위에서 시연 시나리오와 비교할 전략을 선택한 뒤 <strong>🚀 선택한 전략 실시간 실행</strong> 버튼을 눌러주세요.
           </div>
         </div>
@@ -1031,7 +1109,7 @@ def render_benchmark_dashboard(store: BenchmarkStore, repo_root: Path) -> str:
                 <td><strong style="color:#2563eb;">P1</strong> (기본 ReAct)</td>
                 <td>35.9%</td><td><strong>33.7%</strong> (31/92)</td><td>66.7%</td><td><strong>0</strong></td><td>27.64s</td><td>3.86</td><td>11,997</td><td>9.45 GB</td>
               </tr>
-              <tr style="background:#ecfdf5;">
+              <tr class="row-pa">
                 <td><strong style="color:#059669;">P1+A</strong> (일괄 계획)</td>
                 <td>27.2%</td><td><strong>32.6%</strong> (+5.4%p)</td><td><strong>91.7%</strong></td><td>14</td><td><strong>7.83s (×0.28)</strong></td><td><strong>1.00 (×0.26)</strong></td><td><strong>3,482 (−71%)</strong></td><td><strong>7.11 GB (−2.34)</strong></td>
               </tr>
@@ -1039,7 +1117,7 @@ def render_benchmark_dashboard(store: BenchmarkStore, repo_root: Path) -> str:
                 <td><strong style="color:#d97706;">P1+B</strong> (ReAct+검증)</td>
                 <td>27.2%</td><td>23.9%</td><td>41.7%</td><td>37</td><td>29.95s</td><td>3.76</td><td>13,816</td><td>9.45 GB</td>
               </tr>
-              <tr style="background:#f5f3ff;">
+              <tr class="row-m">
                 <td><strong style="color:#7c3aed;">M</strong> (A + B 결합)</td>
                 <td>25.0%</td><td><strong>30.4%</strong> (+5.4%p)</td><td><strong>91.7%</strong></td><td>23</td><td><strong>12.98s (×0.47)</strong></td><td><strong>1.39 (×0.36)</strong></td><td><strong>6,074 (−49%)</strong></td><td><strong>8.21 GB (−1.24)</strong></td>
               </tr>

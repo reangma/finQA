@@ -25,6 +25,35 @@
 - 공식 결과(v1): [reports/main_experiment/](reports/main_experiment/README.md)
 - 후속 탐색 실험(v2, XGrammar 제약 디코딩으로 형식 깨짐 제거): [reports/constrained_followup/](reports/constrained_followup/README.md). v1 수치를 본 뒤 수행한 탐색 실험이므로 v1을 대체하지 않는다.
 
+### v2에서 바꾼 것과 바꾸지 않은 것
+
+**v2에서 바꾼 것은 JSON 형식 강제(XGrammar 제약 디코딩) 하나뿐이다.** 평가셋 결과를 본 뒤 프롬프트·스키마·도구·채점기·데이터는 한 줄도 고치지 않았다.
+
+| 구분 | 파일 | v1(`3a3e6c7`) → v2(`2b4699e`) |
+|---|---|---|
+| 프롬프트 | `agents/prompt_policy.py` | 변경 없음 |
+| 출력 스키마·파서 | `agents/schemas.py`, `agents/actions.py`, `agents/output_parser.py` | 변경 없음 |
+| 도구 | `agents/tools/` | 변경 없음 |
+| 채점기 | `scoring/` | 변경 없음 |
+| 데이터 | `data_processed/` | 변경 없음 |
+| 모델·생성 설정 | revision, greedy, `max_new_tokens=768`, 호출 한도 8/8 | 변경 없음 |
+| 형식 강제 | `agents/constrained_decoding.py` | **추가** (XGrammar) |
+| 호출부 | `harness.py`, `llm_engine.py`, `p1.py`, `plan_once.py`, `strategies.py`, `verification.py` | 각 LLM 호출에 기대하는 JSON 형식 이름(`response_format`)만 전달 |
+| 설정 | `experiments/runner_config.py` | `constrained_decoding`(기본 꺼짐), `constrained_repair` 추가 |
+
+직접 확인하는 명령:
+
+```bash
+git diff --stat 3a3e6c7 2b4699e                      # 바뀐 파일 목록
+git diff --stat 3a3e6c7 2b4699e -- agents/prompt_policy.py agents/schemas.py agents/actions.py \
+    agents/output_parser.py agents/tools scoring data_processed   # 출력 없음 = 변경 없음
+```
+
+- 제약 스키마는 v1 Pydantic 계약과 1:1로 같다. 연산자 종류·인자 개수처럼 정답 계산을 돕는 제약은 넣지 않았다.
+- 제약 디코딩은 12/05 dev 드라이런에서 먼저 논의했고([Q12](docs/discussions.md)), **dev 40문항으로만** 검증했다. 평가셋으로 조정한 값은 없다.
+- 다만 v2 실행 결정은 v1 수치를 본 뒤에 내렸으므로, v1을 공식 결과로 두고 v2는 사후 탐색으로 보고한다.
+- 개입은 형식에만 했지만 결과는 정답에도 영향을 줬다. 형식을 강제하면 모델이 고르는 토큰이 바뀌기 때문이다. 예: P1은 형식 실패 3→0건, 오답 38→50건, 정확도 35.9%→33.7%.
+
 ## 디렉토리 구조
 
 ```

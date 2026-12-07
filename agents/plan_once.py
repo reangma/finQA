@@ -10,7 +10,6 @@ from .harness import Session, dumps, prepare, finish, memory_for
 from .output_parser import normalize_output, validate_schema
 from .schemas import AgentResult
 from .tools.models import ExecutionResult
-from .llm_engine import MAX_TOOL_CALLS
 from .prompt_policy import ANSWER_POLICY, PLAN_OUTPUT_RULES
 
 
@@ -48,7 +47,7 @@ def parse_response(session, raw):
 
 
 def tool_call(session, name, arguments, *, execution=None):
-    if session.tool_calls >= MAX_TOOL_CALLS:
+    if session.tool_calls >= session.tool_limit:
         session.fail('required_tool_budget_exhausted')
         return None
     output = session.dispatch(ToolAction(action='tool', tool=name, arguments=arguments), host_execution=execution)

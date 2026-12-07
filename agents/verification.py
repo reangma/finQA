@@ -2,7 +2,6 @@
 
 from dataclasses import asdict
 from .actions import PlanResponse, PlannedResponse, DirectResponse
-from .llm_engine import MAX_LLM_CALLS, MAX_TOOL_CALLS
 from .harness import dumps
 from .plan_once import tool_call
 
@@ -68,7 +67,7 @@ def request_repair(session, report, *, target, response_schema, llm_needed, tool
     if session.repair_count >= 1:
         session.fail('repair_limit_exhausted')
         return None
-    if session.attempts + llm_needed > MAX_LLM_CALLS or session.tool_calls + tools_needed > MAX_TOOL_CALLS:
+    if session.attempts + llm_needed > session.llm_limit or session.tool_calls + tools_needed > session.tool_limit:
         session.fail('repair_budget_exhausted')
         return None
     session.repair_count += 1

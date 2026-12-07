@@ -1,0 +1,72 @@
+# V3: P1+B 설계 결함 수정 (최종 답 사후 검사)
+
+v1 공식 본실험(D12, `exp-freeze-v1`)과 v2 제약 디코딩 후속 실험은 **그대로 둔다.**
+V3는 `P1+B` 한 조건만 새 코드로 다시 돌려, 기존 표 옆에 별도 행으로 보고한다.
+다른 조건(`P0`, `P1`, `P1+A`, `M`)은 v1(제약 디코딩 OFF) 또는 v2(ON) 결과를 재사용한다.
+
+- 상태: **코드 준비됨, 팀 확인과 Colab 실행 대기** ([논의 사항 Q13](./discussions.md))
+- 브랜치: `exp/v3-p1b-final-check` (PR 없음)
+- 실행 노트북: `notebooks/11_V3_P1B_Runner.ipynb`
+
+## 1. 왜 고치나
+
+v1 `P1+B`는 ReAct 도중 **매 계산마다** 검사하고, 그 검사·수정이 공통 예산(LLM 8 / Tool 8)을 같이 썼다.
+프롬프트에도 B 전용 안내가 들어가 있었다. 그래서 `P1+B − P1` 차이에 "검사 효과" 말고도
+① 프롬프트 차이, ② 검사가 ReAct 예산을 잡아먹는 효과가 섞였다.
+수정 범위도 M(재계획 → 재실행 → 재검사)과 달라 B와 M을 같은 축으로 비교하기 어려웠다.
+
+## 2. V3 동작
+
+1. **ReAct 단계는 P1과 완전히 같다.** 같은 프롬프트(`build_p1_messages`, B 안내 없음),
+   같은 `decide`, 같은 도구 노드, 같은 예산(8/8). 중간 `execute_plan`이나 모델이 스스로 부른
+   `check_inputs`는 검사·수정하지 않는다(계산 기록만 수동으로 추적).
+   따라서 greedy 디코딩에서 검사 직전까지의 궤적은 P1과 같다.
+2. **P1이 LLM 최종 답을 낸 경우에만**(종료 사유 `llm_final_*`) 사후 검사를 한다.
+   이때 ReAct가 끝난 뒤 **별도 예산**을 준다: LLM +2, Tool +3
+   (`POST_CHECK_LLM_CALLS`, `POST_CHECK_TOOL_CALLS`).
+3. 검사(`check_inputs`)는 최종 답 + 마지막 계산 계획/실행 기록을 본다.
+   - 통과 → 종료 사유 `validated_final_<status>`.
+   - 실패 → **수정 1회**(M과 같은 방식). 모델은 둘 중 하나를 낸다.
+     - `execute_plan`(새 계획) → 호스트가 실행 → 최종 답 전용 LLM 호출 1회 → 재검사
+     - `final`(새 최종 답) → 재검사
+   - 재검사 실패 → `repair_validation_failed`.
+     수정 응답이 검색·읽기·검사 도구이거나 JSON이 깨지면 → `repair_output_failure`.
+4. 하네스 실패(JSON 오류 반복, 예산 소진 등 `llm_final_`이 아닌 종료)는 P1과 똑같이 끝나고 검사하지 않는다.
+
+| 항목 | v1 P1+B | V3 P1+B |
+|---|---|---|
+| 프롬프트 | P1 + B 안내 | P1과 동일 |
+| 검사 시점 | 매 계산 + 최종 | 최종 답 1회 |
+| 검사·수정 예산 | 공통 8/8 안에서 | ReAct 8/8과 별도(+2 / +3) |
+| 수정 범위 | 계산 또는 답 하나 | M과 같음: 재계획 → 재실행 → 재검사, 또는 답 교체 |
+| 수정 횟수 | 문항당 최대 1회 | 문항당 최대 1회 |
+
+## 3. 코드 변경
+
+- `agents/harness.py`: `Session.llm_limit`, `Session.tool_limit` 추가(기본 8/8). 사후 검사 단계에서만 늘린다.
+- `agents/plan_once.py`, `agents/verification.py`: 상수 대신 세션 한도를 본다(기본값이 같아 다른 조건의 동작은 그대로).
+- `agents/strategies.py`: P1+B 부분 재작성(`b_post_check`, `PostCheckRepair` 등). `M`은 그대로.
+- 테스트: `tests/test_b_post_check.py` 신규. 예전 동작을 검사하던 `test_b_plan_args_repair.py`, `test_b_state_budget.py`는 삭제.
+  CPU 단위 테스트 334개 통과.
+
+## 4. 실행 방법 (Colab T4)
+
+`notebooks/11_V3_P1B_Runner.ipynb`를 연다. 각자 `MEMBER_TAG`와 `SELECTED_REPETITIONS`만 바꾼다.
+
+| 트랙 | 설정 | 건수 | 비교 대상 |
+|---|---|---|---|
+| **OFF (먼저)** | `constrained_decoding=False` | 92 × 3 = 276 | v1 공식 표 |
+| ON (선택) | `constrained_decoding=True`, `constrained_repair=True` | 92 × 3 = 276 | v2 Track A |
+
+- 3명이 rep 1·2·3을 나눠 맡는다. 트랙 하나당 1인 약 40~60분 예상.
+- `main_experiment=False`, `conditions=['P1+B']`로 돈다(v2 Track B와 같은 방식). 모델 SHA, 시드, 순서, 워밍업, `gc_cuda`, 8/8, 768토큰은 v1과 같다.
+- 결과는 v1/v2와 **다른 Drive 폴더**에 저장한다. 코드 해시가 달라 v1 저장소와 병합되지 않는다(정상).
+- 병합·채점은 `07_Experiment_Analysis.ipynb`로 트랙별로 따로 한다.
+
+## 5. 결과를 볼 때
+
+- **기본 확인:** V3 OFF의 "검사 전 답"(첫 `automatic_validation` 직전의 최종 답)이 v1 `P1` 답과 거의 같아야 한다.
+  greedy라 원칙적으로 같지만, GPU 비결정성 때문에 일부 다를 수 있다.
+- **B 효과:** `V3 P1+B − v1 P1` = 사후 검사·수정 1회의 순수 효과.
+- **비용:** 추가 LLM/Tool 호출과 지연은 `repair_cost` 이벤트와 metrics로 따로 집계된다.
+- 발표·보고서에서 v1 표의 P1+B 값은 바꾸지 않는다. V3는 "설계 수정 후 재실험" 행으로 따로 적는다.

@@ -89,6 +89,10 @@ class Session:
     last_execution: object = None
     last_checked_execution: object = None
     repair_tracking: dict | None = None
+    # Per-question ceilings. Defaults are the shared 8/8 budget; only the V3 P1+B
+    # post-answer check raises them, after the ReAct phase has finished.
+    llm_limit: int = MAX_LLM_CALLS
+    tool_limit: int = MAX_TOOL_CALLS
 
     def __post_init__(self):
         self.counter = CallCounter() if self.experiment else None
@@ -101,7 +105,7 @@ class Session:
 
     @property
     def final_only(self):
-        return self.attempts >= MAX_LLM_CALLS - 1 or self.tool_calls >= MAX_TOOL_CALLS
+        return self.attempts >= self.llm_limit - 1 or self.tool_calls >= self.tool_limit
 
     def fail(self, reason):
         self.result = AgentResult(status='failed', answer=None)
@@ -111,7 +115,7 @@ class Session:
         self.messages.append({'role': 'user', 'content': dumps({'observation': value})})
 
     def call_llm(self, *, response_format: str | None = None, is_repair: bool = False):
-        if self.attempts >= MAX_LLM_CALLS:
+        if self.attempts >= self.llm_limit:
             self.fail('llm_budget_exhausted')
             return None
         self.attempts += 1
@@ -153,7 +157,7 @@ class Session:
 
     def dispatch(self, action, *, host_execution=None):
         """Validated allowlisted call; no LLM-supplied question/delivery history."""
-        if self.tool_calls >= MAX_TOOL_CALLS:
+        if self.tool_calls >= self.tool_limit:
             return dict(error=dict(code='tool_budget_exhausted', message='No tool executed.'))
         name, args = action.tool, action.arguments
         self.tool_calls += 1

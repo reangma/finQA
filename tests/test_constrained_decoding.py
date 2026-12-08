@@ -385,7 +385,7 @@ class AgentFormatRoutingTests(unittest.TestCase):
         self.assertEqual(llm_events[0].get('constrained_format'), 'plan_response')
         self.assertNotIn('constrained_format', llm_events[1])
 
-        # P1+B with constrained_repair=False keeps ReAct turns constrained and leaves repair unconstrained.
+        # P1+B with constrained_repair=False keeps ReAct turns constrained and leaves both repair turns unconstrained.
         bad_plan_dict = {'steps': [{'step_id': 's1', 'operator': 'add', 'operands': [
             {'kind': 'document', 'value': 999, 'evidence_id': 'table_20'}, {'kind': 'constant', 'value': 1}]}]}
         good_plan_dict = {'steps': [{'step_id': 's1', 'operator': 'add', 'operands': [
@@ -393,15 +393,16 @@ class AgentFormatRoutingTests(unittest.TestCase):
         eng_b = RecordingConstrainedEngine([
             tool('read_evidence', evidence_id='table_20'),
             tool('execute_plan', plan=bad_plan_dict),
-            json.dumps({'plan': good_plan_dict}),
+            final(1000, unit='$', evidence_ids=['table_20']),
+            tool('execute_plan', plan=good_plan_dict),
             final(101, unit='$', evidence_ids=['table_20']),
         ], Clock(), constrained_repair=False)
         run_b = run_p1_b(question(), eng_b, memory_monitor=self._monitor())
         self.assertEqual(run_b.result.status, 'answered')
-        self.assertEqual(eng_b.formats, ['action', 'action', None, 'action'])
+        self.assertEqual(eng_b.formats, ['action', 'action', 'action', None, None])
 
-    def test_p1_b_routes_repair_formats_for_plan_check_and_final(self):
-        # 1) execute_plan repair -> plan_args
+    def test_p1_b_routes_post_check_repair_formats(self):
+        # 1) wrong plan -> repair as action (re-plan) -> final_action after re-execution
         bad_plan = {'steps': [{'step_id': 's1', 'operator': 'add', 'operands': [
             {'kind': 'document', 'value': 999, 'evidence_id': 'table_20'}, {'kind': 'constant', 'value': 1}]}]}
         good_plan = {'steps': [{'step_id': 's1', 'operator': 'add', 'operands': [
@@ -409,14 +410,15 @@ class AgentFormatRoutingTests(unittest.TestCase):
         eng = RecordingConstrainedEngine([
             tool('read_evidence', evidence_id='table_20'),
             tool('execute_plan', plan=bad_plan),
-            json.dumps({'plan': good_plan}),
+            final(1000, unit='$', evidence_ids=['table_20']),
+            tool('execute_plan', plan=good_plan),
             final(101, unit='$', evidence_ids=['table_20']),
         ], Clock())
         run = run_p1_b(question(), eng, memory_monitor=self._monitor())
         self.assertEqual(run.result.status, 'answered')
-        self.assertEqual(eng.formats, ['action', 'action', 'plan_args', 'action'])
+        self.assertEqual(eng.formats, ['action', 'action', 'action', 'action', 'final_action'])
 
-        # 2) final_check repair -> final_action
+        # 2) wrong final answer -> repair as action (corrected final action)
         eng2 = RecordingConstrainedEngine([
             tool('read_evidence', evidence_id='table_20'),
             final(999, unit='$', evidence_ids=['table_20']),
@@ -424,18 +426,18 @@ class AgentFormatRoutingTests(unittest.TestCase):
         ], Clock())
         run2 = run_p1_b(question(), eng2, memory_monitor=self._monitor())
         self.assertEqual(run2.result.status, 'answered')
-        self.assertEqual(eng2.formats, ['action', 'action', 'final_action'])
+        self.assertEqual(eng2.formats, ['action', 'action', 'action'])
 
-        # 3) check_inputs repair -> check_args
+        # 3) an invalid voluntary check_inputs is only an observation, as in P1
         eng3 = RecordingConstrainedEngine([
             tool('read_evidence', evidence_id='table_20'),
             tool('check_inputs', direct_operand={'kind': 'document', 'value': 999, 'evidence_id': 'table_20'}),
-            json.dumps({'direct_operand': {'kind': 'document', 'value': 100, 'evidence_id': 'table_20'}}),
             final(100, unit='$', evidence_ids=['table_20']),
         ], Clock())
         run3 = run_p1_b(question(), eng3, memory_monitor=self._monitor())
         self.assertEqual(run3.result.status, 'answered')
-        self.assertEqual(eng3.formats, ['action', 'action', 'check_args', 'action'])
+        self.assertEqual(run3.metrics.repair_count, 0)
+        self.assertEqual(eng3.formats, ['action', 'action', 'action'])
 
 
 class RunnerConstrainedTests(unittest.TestCase):

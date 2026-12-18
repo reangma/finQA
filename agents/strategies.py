@@ -14,7 +14,7 @@ from typing import Annotated, Literal, TypedDict
 from pydantic import Field, RootModel
 from langgraph.graph import StateGraph, START, END
 from langsmith import tracing_context
-from .actions import FinalAction, PlanArgs, PlannedResponse, DirectResponse, InsufficientResponse, ToolAction, parse_action
+from .actions import FinalAction, PlanArgs, PlannedResponse, DirectResponse, ToolAction, parse_action
 from .harness import Session, prepare, finish, memory_for
 from .p1 import build_p1_messages, decide
 from .plan_once import run_plan_once, execute_node, parse_response, tool_call
@@ -32,24 +32,15 @@ def verify_m(state):
     repair_format = ('planned_response' if original_kind is PlannedResponse
                      else 'direct_response' if original_kind is DirectResponse
                      else 'plan_response')
-    contract = original_kind
-    builder = allowed_switch = input_builder = None
-    if work.verification_variant is not None:  # M follow-up B1-B6; B1 keeps the existing prompt.
-        from .verification_variants import repair_setup
-        setup = repair_setup(work.verification_variant, original_kind)
-        builder, input_builder = setup['prompt_builder'], setup['input_builder']
-        if setup['contract'] is not None:  # B3+: same union for prompt contract and the kind check below;
-            contract, repair_format = setup['contract'], setup['response_format']  # grammar = union or its
-            allowed_switch = setup['allowed_switch']                               # H03 subset (B5/B6).
     raw = request_repair(session, checked[1], target=work.response.model_dump(),
-        response_schema=contract.model_json_schema(), llm_needed=1, tools_needed=2,
-        response_format=repair_format, prompt_builder=builder, input_builder=input_builder)
+        response_schema=original_kind.model_json_schema(), llm_needed=1, tools_needed=2,
+        response_format=repair_format)
     if raw is None:
         return state
     work.response = parse_response(session, raw)
     if work.response is None:
         return state
-    if type(work.response) is not original_kind and type(work.response) is not allowed_switch:
+    if type(work.response) is not original_kind:
         session.fail('repair_execution_kind_changed')
         return state
     execute_node(state)
@@ -62,13 +53,9 @@ def verify_m(state):
     return state
 
 
-def run_m(question, engine, *, experiment=True, memory_monitor=None, callbacks=(), clock=time.perf_counter,
-          prompt_variant=None, verification_variant=None):
-    # prompt_variant (A0-A3) changes only the initial plan prompt; verification_variant (B1-B6) only the
-    # check option and the one repair (agents/verification_variants.py). None keeps the existing M exactly.
+def run_m(question, engine, *, experiment=True, memory_monitor=None, callbacks=(), clock=time.perf_counter):
     return run_plan_once(question, engine, verification_node=verify_m, experiment=experiment,
-                         memory_monitor=memory_monitor, callbacks=callbacks, clock=clock,
-                         prompt_variant=prompt_variant, verification_variant=verification_variant)
+                         memory_monitor=memory_monitor, callbacks=callbacks, clock=clock)
 
 
 @dataclass
